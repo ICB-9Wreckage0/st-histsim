@@ -1,7 +1,10 @@
-// 书信: 只存进酒馆的 user/files 文件夹, 从不进提示词, 也不发给任何模型。
+// 书信: 直接读你电脑上放信的文件夹, 不复制进酒馆, 从不进提示词, 也不发给任何模型。
+// 日期、双方、笔名按文件名认; 你在插件里改过的几项(不含正文)记在当前聊天里。
 import { APP } from './constants.js';
+import { bindFolderBar, folderBar, openFolder, readText } from './library.js';
 import { closeSidePanel, showSidePanel } from './panel.js';
-import { getData } from './storage.js';
+import { findPersona, getPersonas } from './personas.js';
+import { getData, saveData } from './storage.js';
 import { ctx, getChatKey, saveMetadata } from './tavern.js';
 import { compareToAnchor, normalizeDateText, parseDateRange } from './time.js';
 import { escapeHtml } from './util.js';
@@ -11,7 +14,7 @@ const me = () => String(ctx().name1 || '').trim() || '我'; // 主角: 用酒馆
 const attr = (s) => escapeHtml(s).replace(/"/g, '&quot;');
 let cache = null; // { id, letters }
 
-/* ---------- 读写文件 ---------- */
+/* ---------- 4.0 版导入进酒馆的旧副本 ---------- */
 const fileName = (id) => `${APP}_letters_${id}.json`;
 /** 每个聊天一份书信文件。复制聊天后会另开一份, 两边互不影响。 */
 function letterRef(create) {
@@ -51,17 +54,14 @@ async function saveLetters(letters) {
   cache = { key: getChatKey(), letters: JSON.parse(JSON.stringify(letters)) };
 }
 
-/* ---------- 从 txt 导入 ---------- */
-function decode(buf) {
-  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { return new TextDecoder('gb18030').decode(buf); }
-}
+/* ---------- 认文件名 ---------- */
 /** 按文件名猜日期、双方和笔名, 猜不出的留空给你填 */
 export function guessLetter(name, text) {
   const base = String(name).replace(/\.(txt|md)$/i, '').trim();
   const r = parseDateRange(base) || parseDateRange(String(text).slice(0, 120));
   let rest = base.replace(/^\s*\d{4}\s*[-年\/.]\s*\d{1,2}\s*[-月\/.]\s*\d{1,2}\s*[日号]?\s*/, '');
   const L = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), date: r ? normalizeDateText(r.min === r.max ? r.min : r.min.slice(0, 7)) : '', from: '', to: '', pen: '', arrive: '', status: '已寄出', note: '', text, src: base };
-  const pen = rest.match(/^([A-Z])\1/); // 文件名里的笔名缩写, 如 EE、UU
+  const pen = rest.match(/^([A-Z])\1/); // 文件名里的笔名缩写, 如 XX
   if (pen) { L.pen = pen[0]; rest = rest.slice(2); }
   if (/没写完|未完|草稿/.test(rest)) L.status = '草稿';
   rest = rest.replace(/[-—\s]*(没写完|未完|草稿|改|修改稿).*$/, '');
@@ -88,32 +88,50 @@ function shownStatus(l, anchor) {
 }
 const ghost = 'background:rgba(var(--hsim-accent-rgb),0.15); color:var(--hsim-panel-text); box-shadow:none;';
 
+const EDITABLE = ['date', 'from', 'to', 'pen', 'arrive', 'status', 'note'];
+
+/** 文件夹里的信 + 你改过的几项 */
+async function readFolderLetters(files) {
+  const personas = await getPersonas(), info = (await getData()).letterInfo || {};
+  return Promise.all(files.map(async f => {
+    const l = guessLetter(f.name, await readText(f));
+    const p = l.pen && findPersona(personas, l.pen);
+    if (p) l.pen = p.name;
+    return Object.assign(l, { id: f.name, guess: Object.assign({}, l) }, info[f.name] || {});
+  }));
+}
+
 export async function openLettersPanel(filter = '') {
-  let letters;
-  try { letters = await loadLetters(); } catch (e) { toastr.error(e.message); return; }
+  const folder = await openFolder('letters');
+  let letters = [], old = [];
+  try {
+    if (folder.files) letters = await readFolderLetters(folder.files);
+    old = await loadLetters();
+  } catch (e) { toastr.error(e.message); }
+  const texts = new Set(letters.map(l => l.text));
+  const copies = old.filter(l => texts.has(String(l.text).trim())); // 文件夹里有原件的
+  const only = old.filter(l => !copies.includes(l)).map(l => Object.assign({}, l, { stored: true }));
+  const all = [...letters, ...only];
   const anchor = parseDateRange((await getData()).currentDate);
-  const rows = letters.slice().sort(byDate).map(l => {
+  const rows = all.slice().sort(byDate).map(l => {
     const st = shownStatus(l, anchor);
     const color = { 预写: '#fbbf24', 草稿: '#9ca3af', 没寄出: '#9ca3af', 已送达: '#4ade80' }[st] || 'inherit';
     return `<div class="hsim-letter" data-id="${attr(l.id)}" data-find="${attr([l.date, l.from, l.to, l.pen, l.note, l.src].join(' ').toLowerCase())}" style="padding:8px 10px; margin-bottom:6px; border-radius:12px; cursor:pointer; background:rgba(var(--hsim-accent-rgb),0.07);">
       <div style="display:flex; gap:8px;"><b style="flex:1;">${escapeHtml(l.from || '？')} → ${escapeHtml(l.to || '？')}</b><span style="font-size:0.8em; color:${color};">${st}</span></div>
-      <div style="font-size:0.8em; opacity:0.7;">${escapeHtml(l.date || '日期不详')}${l.pen ? ' · ' + escapeHtml(l.pen) : ''}${l.note ? ' · ' + escapeHtml(l.note) : ''}</div>
+      <div style="font-size:0.8em; opacity:0.7;">${escapeHtml(l.date || '日期不详')}${l.pen ? ' · ' + escapeHtml(l.pen) : ''}${l.note ? ' · ' + escapeHtml(l.note) : ''}${l.stored ? ' · 只存在酒馆里' : ''}</div>
     </div>`;
   }).join('');
   const $info = showSidePanel(`
     <div class="hsim-panel hsim-scroll" style="max-height:60vh;">
-      <h3>书信 · ${letters.length}</h3>
-      <div style="font-size:0.8em; opacity:0.75; margin-bottom:10px;">信只存进酒馆的文件夹，不会发给 AI。</div>
-      <div style="display:flex; gap:8px; margin-bottom:10px;">
-        <button type="button" id="hsim_lt_add" class="hsim-btn" style="flex:1; margin-top:0;">＋ 新信</button>
-        <button type="button" id="hsim_lt_import" class="hsim-btn" style="flex:1; margin-top:0; ${ghost}">导入 txt</button>
-        <input type="file" id="hsim_lt_file" multiple accept=".txt,.md" style="display:none;">
-      </div>
-      ${letters.length > 5 ? `<input type="text" id="hsim_lt_find" class="hsim-input" style="width:100%; margin-bottom:10px;" placeholder="搜人名、笔名、日期" value="${attr(filter)}">` : ''}
-      <div id="hsim_lt_list">${rows || '<div style="opacity:0.6; padding:8px 0;">还没有信。可以一次选中多个 txt 导入。</div>'}</div>
+      <h3>书信${folder.files ? ' · ' + all.length : ''}</h3>
+      ${folderBar(folder)}
+      ${copies.length ? `<div style="font-size:0.85em; padding:8px 10px; margin-bottom:10px; border-radius:12px; background:rgba(var(--hsim-accent-rgb),0.07);">酒馆里还有 ${copies.length} 封以前导入的副本，文件夹里都有原件。<br><button type="button" id="hsim_lt_clean" class="hsim-btn" style="width:auto; margin-top:6px; padding:4px 12px; font-size:0.95em; ${ghost}">删掉酒馆里的副本</button></div>` : ''}
+      ${all.length > 5 ? `<input type="text" id="hsim_lt_find" class="hsim-input" style="width:100%; margin-bottom:10px;" placeholder="搜人名、笔名、日期" value="${attr(filter)}">` : ''}
+      <div id="hsim_lt_list">${rows || (folder.files ? '<div style="opacity:0.6; padding:8px 0;">这个文件夹里没有 txt 或 md。</div>' : '')}</div>
       <button type="button" id="hsim_lt_close" class="hsim-btn" style="${ghost}">✕ 关闭</button>
     </div>`, 'letters');
   $info.off('.hsimLetters');
+  bindFolderBar($info, 'hsimLetters', 'letters', () => openLettersPanel());
   const applyFilter = () => {
     const q = String($info.find('#hsim_lt_find').val() || '').trim().toLowerCase();
     $info.find('.hsim-letter').each(function () { $(this).toggle(!q || String($(this).attr('data-find')).includes(q)); });
@@ -121,66 +139,77 @@ export async function openLettersPanel(filter = '') {
   applyFilter();
   $info.on('input.hsimLetters', '#hsim_lt_find', applyFilter);
   $info.on('click.hsimLetters', '#hsim_lt_close', () => closeSidePanel());
-  $info.on('click.hsimLetters', '#hsim_lt_add', async () => openLetterEditor({ id: '', date: (await getData()).currentDate || '', from: me(), to: '', pen: '', arrive: '', status: '草稿', note: '', text: '' }));
   $info.on('click.hsimLetters', '.hsim-letter', (e) => {
-    const l = letters.find(x => x.id === $(e.currentTarget).attr('data-id'));
-    if (l) openLetterEditor(l);
+    const l = all.find(x => x.id === $(e.currentTarget).attr('data-id'));
+    if (l) openLetterPage(l, String($info.find('#hsim_lt_find').val() || ''));
   });
-  $info.on('click.hsimLetters', '#hsim_lt_import', () => $info.find('#hsim_lt_file').trigger('click'));
-  $info.on('change.hsimLetters', '#hsim_lt_file', async (e) => {
-    const files = [...(e.target.files || [])];
-    if (!files.length) return;
+  $info.on('click.hsimLetters', '#hsim_lt_clean', async () => {
     try {
-      const list = await loadLetters();
-      let added = 0, same = 0;
-      for (const file of files) {
-        const text = decode(await file.arrayBuffer()).replace(/\r\n/g, '\n').trim();
-        if (list.some(l => l.text === text)) { same++; continue; }
-        list.push(guessLetter(file.name, text)); added++;
+      // 你在旧副本上改过的送达日期、要点等先挪过来, 再删副本
+      const d = await getData();
+      d.letterInfo = d.letterInfo || {};
+      for (const c of copies) {
+        const l = letters.find(x => x.text === String(c.text).trim());
+        if (l && !d.letterInfo[l.id]) keepChanges(d, l, Object.assign({}, c, { pen: c.pen && l.guess.pen.startsWith(c.pen[0]) && c.pen.length === 2 ? l.guess.pen : c.pen }));
       }
-      if (added) await saveLetters(list);
-      toastr.success(`导入 ${added} 封${same ? `，${same} 封已经有了，跳过` : ''}。寄信人和日期是按文件名猜的，请核对一下`);
-    } catch (err) { toastr.error('导入失败: ' + err.message); }
+      await saveData(d);
+      await saveLetters(old.filter(l => !copies.includes(l)));
+      toastr.success('副本已删掉，文件夹里的原件没有动');
+    } catch (err) { toastr.error(err.message); }
     openLettersPanel();
   });
 }
 
-function openLetterEditor(l) {
+/** 只记和自动识别不一样的几项 */
+function keepChanges(data, l, values) {
+  const diff = {};
+  for (const k of EDITABLE) if ((values[k] || '') !== (l.guess[k] || '')) diff[k] = values[k] || '';
+  data.letterInfo = data.letterInfo || {};
+  if (Object.keys(diff).length) data.letterInfo[l.id] = diff; else delete data.letterInfo[l.id];
+}
+
+function openLetterPage(l, filter) {
   const field = (id, label, val, ph = '') => `<div style="margin-bottom:8px;"><label for="${id}" style="display:block; font-size:0.82em; opacity:0.75; margin-bottom:3px;">${label}</label><input type="text" id="${id}" class="hsim-input" style="width:100%;" value="${attr(val || '')}" placeholder="${attr(ph)}"></div>`;
   const $info = showSidePanel(`
     <div class="hsim-panel hsim-scroll" data-keep-open style="max-height:60vh;">
-      <h3>${l.id ? '编辑书信' : '新信'}</h3>
-      ${field('hsim_le_date', '写信日期', l.date, '1889-08-27')}
-      ${field('hsim_le_from', '寄信人', l.from)}
-      ${field('hsim_le_to', '收信人', l.to)}
-      ${field('hsim_le_pen', '涉及的笔名', l.pen, '没有就留空')}
-      ${field('hsim_le_arrive', '送达日期', l.arrive, '不知道就留空')}
-      <div style="margin-bottom:8px;"><label for="hsim_le_status" style="display:block; font-size:0.82em; opacity:0.75; margin-bottom:3px;">状态</label><select id="hsim_le_status" class="hsim-select" style="width:100%;">${STATUS.map(x => `<option ${x === l.status ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
-      ${field('hsim_le_note', '要点', l.note, '收信人因此知道了什么')}
-      <label for="hsim_le_text" style="display:block; font-size:0.82em; opacity:0.75; margin-bottom:3px;">全文</label>
-      <textarea id="hsim_le_text" class="hsim-input" rows="10" style="width:100%; resize:vertical; border-radius:12px !important;">${escapeHtml(l.text || '')}</textarea>
-      <div style="display:flex; gap:8px; margin-top:12px;">
-        <button type="button" id="hsim_le_save" class="hsim-btn" style="flex:1; margin-top:0;">💾 保存</button>
-        ${l.id ? '<button type="button" id="hsim_le_del" class="hsim-btn" style="flex:1; margin-top:0; background:linear-gradient(135deg,#ef4444,#b91c1c);">删除</button>' : ''}
-        <button type="button" id="hsim_le_back" class="hsim-btn" style="flex:1; margin-top:0; ${ghost}">返回</button>
-      </div>
+      <button type="button" class="hsim-btn hsim-le-back" style="width:auto; margin:0 0 10px; padding:4px 12px; font-size:0.82em; ${ghost}">← 返回</button>
+      <h3>${escapeHtml(l.from || '？')} → ${escapeHtml(l.to || '？')}</h3>
+      <div style="font-size:0.8em; opacity:0.75; margin-bottom:10px;">${escapeHtml(l.src || '')}${l.pen ? ' · ' + escapeHtml(l.pen) : ''}</div>
+      <div class="hsim-fulltext" style="white-space:pre-wrap; line-height:1.7; font-size:0.92em;">${escapeHtml(l.text || '')}</div>
+      ${l.stored ? `<div style="font-size:0.82em; opacity:0.75; margin-top:14px;">这封只存在酒馆里，文件夹里没有。存成 txt 放进去，就会直接从那里读。</div>
+      <div style="display:flex; gap:8px; margin-top:8px;">
+        <button type="button" id="hsim_le_txt" class="hsim-btn" style="flex:1; margin-top:0;">存成 txt</button>
+        <button type="button" id="hsim_le_del" class="hsim-btn" style="flex:1; margin-top:0; background:linear-gradient(135deg,#ef4444,#b91c1c);">从酒馆删除</button>
+      </div>` : `<details style="margin-top:14px;"><summary style="cursor:pointer; font-size:0.9em;">日期、双方认错了？在这里改</summary>
+        <div style="font-size:0.8em; opacity:0.75; margin:8px 0;">这里改的只记在当前聊天。正文请直接改文件夹里的那个文件。</div>
+        ${field('hsim_le_date', '写信日期', l.date, '1889-08-27')}
+        ${field('hsim_le_from', '寄信人', l.from)}
+        ${field('hsim_le_to', '收信人', l.to)}
+        ${field('hsim_le_pen', '涉及的笔名', l.pen, '没有就留空')}
+        ${field('hsim_le_arrive', '送达日期', l.arrive, '不知道就留空')}
+        <div style="margin-bottom:8px;"><label for="hsim_le_status" style="display:block; font-size:0.82em; opacity:0.75; margin-bottom:3px;">状态</label><select id="hsim_le_status" class="hsim-select" style="width:100%;">${STATUS.map(x => `<option ${x === l.status ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+        ${field('hsim_le_note', '要点', l.note, '收信人因此知道了什么')}
+        <button type="button" id="hsim_le_save" class="hsim-btn">💾 保存</button>
+      </details>`}
     </div>`, 'letters');
   $info.off('.hsimLetters');
   const v = (id) => String($info.find('#' + id).val() || '').trim();
-  $info.on('click.hsimLetters', '#hsim_le_back', () => openLettersPanel());
+  $info.on('click.hsimLetters', '.hsim-le-back', () => openLettersPanel(filter));
   $info.on('click.hsimLetters', '#hsim_le_save', async () => {
     const dateRaw = v('hsim_le_date'), arrRaw = v('hsim_le_arrive');
     const date = normalizeDateText(dateRaw), arrive = normalizeDateText(arrRaw);
     if ((dateRaw && !date) || (arrRaw && !arrive)) { toastr.warning('认不出这个日期, 请写成 1889-08-27'); return; }
-    const next = Object.assign({}, l, { id: l.id || Date.now().toString(36) + Math.random().toString(36).slice(2, 7), date, arrive, from: v('hsim_le_from'), to: v('hsim_le_to'), pen: v('hsim_le_pen'), status: v('hsim_le_status'), note: v('hsim_le_note'), text: String($info.find('#hsim_le_text').val() || '') });
-    try {
-      const list = await loadLetters();
-      const i = list.findIndex(x => x.id === next.id);
-      if (i >= 0) list[i] = next; else list.push(next);
-      await saveLetters(list);
-      toastr.success('书信已保存');
-      openLettersPanel();
-    } catch (e) { toastr.error(e.message); }
+    const d = await getData();
+    keepChanges(d, l, { date, arrive, from: v('hsim_le_from'), to: v('hsim_le_to'), pen: v('hsim_le_pen'), status: v('hsim_le_status'), note: v('hsim_le_note') });
+    await saveData(d);
+    toastr.success('已保存');
+    openLettersPanel(filter);
+  });
+  $info.on('click.hsimLetters', '#hsim_le_txt', () => {
+    const url = URL.createObjectURL(new Blob([l.text || ''], { type: 'text/plain' }));
+    const name = l.src || `${l.date || ''}${l.from || ''}致${l.to || ''}`;
+    $('<a>').attr({ href: url, download: name.replace(/[\\/:*?"<>|]/g, '_') + '.txt' })[0].click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
   });
   let armed = false;
   $info.on('click.hsimLetters', '#hsim_le_del', async (e) => {
@@ -188,7 +217,7 @@ function openLetterEditor(l) {
     try {
       await saveLetters((await loadLetters()).filter(x => x.id !== l.id));
       toastr.success('已删除');
-      openLettersPanel();
+      openLettersPanel(filter);
     } catch (err) { toastr.error(err.message); }
   });
 }

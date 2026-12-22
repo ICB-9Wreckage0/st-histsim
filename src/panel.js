@@ -1,7 +1,9 @@
 import { CHANGE_TYPE_LABEL, STAGE_LABEL, TYPE_ICON, TYPE_LABEL_CN, TYPE_STAGE_HINT, getActiveTemplate, getTemplatePresets } from './constants.js';
 import { openFigureActionsDialog } from './dialogs.js';
 import { rerollFigure, splitAgeAppearance } from './figures.js';
+import { openArticlesPanel } from './articles.js';
 import { openLettersPanel } from './letters.js';
+import { openPersonaPanel } from './personas-panel.js';
 import { runUpdate } from './main.js';
 import { openSettings } from './settings-panel.js';
 import { getData, getSettings, saveData } from './storage.js';
@@ -370,6 +372,8 @@ export function ensureFloatPanel() {
         <div class="hsim-island-sats">
           <button type="button" class="hsim-island-sat" data-act="view">📖<span class="hsim-island-tip">查看状态</span></button>
           <button type="button" class="hsim-island-sat" data-act="letters">✉️<span class="hsim-island-tip">书信</span></button>
+          <button type="button" class="hsim-island-sat" data-act="articles">📚<span class="hsim-island-tip">文章</span></button>
+          <button type="button" class="hsim-island-sat" data-act="personas">🎭<span class="hsim-island-tip">马甲</span></button>
           <button type="button" class="hsim-island-sat" data-act="template">🧩<span class="hsim-island-tip">自定义模板</span></button>
           <button type="button" class="hsim-island-sat" data-act="notyet">🕰️<span class="hsim-island-tip">生成历史时间线</span></button>
           <button type="button" class="hsim-island-sat" data-act="settings">⚙️<span class="hsim-island-tip">设置</span></button>
@@ -524,6 +528,8 @@ export function ensureFloatPanel() {
       showInfo();
     });
     $island.on('click', '[data-act="letters"]', (e) => { e.stopPropagation(); openLettersPanel(); });
+    $island.on('click', '[data-act="articles"]', (e) => { e.stopPropagation(); openArticlesPanel(); });
+    $island.on('click', '[data-act="personas"]', (e) => { e.stopPropagation(); openPersonaPanel(); });
     $island.on('click', '[data-act="template"]', (e) => { e.stopPropagation(); openTemplateSettings(); });
     $island.on('click', '[data-act="notyet"]', (e) => { e.stopPropagation(); openNotYetDialog(); });
     $island.on('click', '[data-act="run"]', (e) => { e.stopPropagation(); collapseAll(); runUpdate({ manual: true }); });
@@ -549,11 +555,11 @@ export function ensureFloatPanel() {
 
 /**
  * 根据主按钮当前离屏幕顶部还剩多少空间, 决定卫星按钮组是向上展开(默认)还是向下展开。
- * 7 个卫星按钮 + 间距大致需要 ~300px 竖直空间, 不够就切换成向下展开(加 sats-below 类)。
+ * 8 个卫星按钮 + 间距大致需要 ~435px 竖直空间, 不够就切换成向下展开(加 sats-below 类)。
  */
 export function updateSatsDirection($island) {
   const rect = $island[0].getBoundingClientRect();
-  const neededHeight = 350;
+  const neededHeight = 435;
   if (rect.top < neededHeight) {
     $island.addClass('sats-below');
   } else {
@@ -625,4 +631,10 @@ export function resetIslandPosition() {
   ensureFloatPanel();
   $('#hsim-island').css({ left: '', top: '', right: '' });
   toastr.info('已放回右上角');
+}
+
+/** 有等你确认的身份变化时, 在按钮上点个黄圈 */
+export function updatePersonaBadge(data) {
+  const n = (data.knowPending || []).length;
+  $('#hsim-island .hsim-island-main, #hsim-island [data-act="personas"]').css('outline', n ? '3px solid #fbbf24' : '');
 }

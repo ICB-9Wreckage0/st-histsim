@@ -63,13 +63,15 @@ export function parseStateJson(text) {
       return {
         current_date: typeof obj.current_date === 'string' ? obj.current_date.trim() : '',
         figures: obj.figures,
+        know_changes: Array.isArray(obj.know_changes) ? obj.know_changes : [],
       };
     }
   } catch (e) { /* 落到鲁棒提取 */ }
   const figures = extractArrayField(t, 'figures', o => o && o.name);
   const dateMatch = t.match(/"current_date"\s*:\s*"([^"]*)"/);
-  if (figures.length) {
-    return { current_date: dateMatch ? dateMatch[1] : '', figures };
+  const know_changes = extractArrayField(t, 'know_changes', o => o && o.who);
+  if (figures.length || know_changes.length) {
+    return { current_date: dateMatch ? dateMatch[1] : '', figures, know_changes };
   }
   throw new Error('状态JSON解析失败(可能被截断), 原话: ' + String(text).slice(0, 150));
 }

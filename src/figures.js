@@ -1,3 +1,4 @@
+import { knownForPrompt, personaPromptLines, rollbackKnowledge } from './personas.js';
 import { chatComplete } from './api.js';
 import { BASE_FIELD_KEYS, CHANGE_TYPE_LABEL, STAGES, STAGE_LABEL, TEMPLATE_FIELD_OPTIONS, getActiveTemplateForFigure, getFieldPrompt } from './constants.js';
 import { refreshInjection } from './inject.js';
@@ -98,7 +99,7 @@ export async function rerollFigure(name, fieldsOverride) {
   }
 }
 
-export function buildStatePrompt(windowFloors, data, s) {
+export function buildStatePrompt(windowFloors, data, s, personas = []) {
   const scene = windowFloors.map(m => `[#${m.message_id} ${m.name}] ${extractStoryText(m.message)}`).join('\n\n');
 
   // 成本优化: 不管有多少个人物记录在案, 只把这次剧情片段里实际提到名字/别名的人物
@@ -133,9 +134,10 @@ export function buildStatePrompt(windowFloors, data, s) {
     '- ended 字段: 如果剧情明确写出某项"上次记录"已经结束(困扰已解决、计划已完成或放弃、方向已搁置、癖好已改掉)且没有新内容替代，把对应字段名放进 ended 数组，只能用: struggle / next_plan / considering / habits。只是这次没提到，不算结束，不要放进去。',
     '- 所有字段: 宁可留空，不要用你自己对该历史人物生平的知识库去补全或纠正，只依据本次给定的剧情文本。',
     '- 复用"已知人物名单"中的主名；若识别出别名/代称，归并到已有主名，并在 aliases 里补充别名。',
+    ...personaPromptLines(personas),
     '语言跟随剧情片段的主要语言。',
     '严格只输出 JSON，格式:',
-    '{"current_date":"","figures":[{"name":"主名","aliases":["别名"],"type":"Composer/Painter/Writer/Poet/Playwright/Other","age":"","appearance":"","location":"","occupation_status":"","job":"","rank":"","stage":"Idea","considering":"","struggle":"","aesthetic_stance":"","habits":"","recent_completion":"","next_plan":"","public_status":"","social":"'
+    '{"current_date":"",' + (personas.length ? '"know_changes":[{"who":"","persona":"","level":"suspect/know","evidence":"原文"}],' : '') + '"figures":[{"name":"主名","aliases":["别名"],"type":"Composer/Painter/Writer/Poet/Playwright/Other","age":"","appearance":"","location":"","occupation_status":"","job":"","rank":"","stage":"Idea","considering":"","struggle":"","aesthetic_stance":"","habits":"","recent_completion":"","next_plan":"","public_status":"","social":"'
       + (customFields.filter(cf => cf && cf.key).map(cf => `","${cf.key}":"`).join(''))
       + '","ended":[],"change_note":"本次相较上次记录的变化，一句话，20字内"}]}',
   ].join('\n');
@@ -143,10 +145,11 @@ export function buildStatePrompt(windowFloors, data, s) {
   const usr = [
     data.currentDate ? `已知当前故事时间: ${[data.currentDate, data.currentTime].filter(Boolean).join(' ')}` : '已知当前故事时间: (未知)',
     known.length ? `已知人物名单: ${known.join('; ')}` : '已知人物名单: (暂无)',
+    personas.length ? knownForPrompt(data, personas) : '',
     memory ? `各人物已有记录:\n${memory}` : '各人物已有记录: (暂无)',
     `本次剧情片段:\n${scene}`,
     '请输出 JSON。',
-  ].join('\n\n');
+  ].filter(Boolean).join('\n\n');
 
   return [
     { role: 'system', content: sys },
@@ -291,6 +294,7 @@ export async function rollbackFrom(floor) {
   for (const [name, f] of Object.entries(data.figures)) {
     if (rollbackFigure(f, floor) === 'delete') delete data.figures[name];
   }
+  rollbackKnowledge(data, floor);
   if ((data.lastFloor ?? -1) >= floor) {
     const runs = Array.isArray(data.runs) ? data.runs : [];
     const undone = runs.filter(r => r.top >= floor);

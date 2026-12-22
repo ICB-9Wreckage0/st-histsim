@@ -2,7 +2,8 @@ import { chatComplete } from './api.js';
 import { buildStatePrompt, mergeFigures, rollbackFrom } from './figures.js';
 import { refreshInjection } from './inject.js';
 import { parseStateJson } from './json.js';
-import { closeSidePanel, renderFloatPanel } from './panel.js';
+import { closeSidePanel, renderFloatPanel, updatePersonaBadge } from './panel.js';
+import { collectProposals, dropPersonaFigures, getPersonas } from './personas.js';
 import { getData, getSettings, saveData } from './storage.js';
 import { getChatKey, getNewFloors } from './tavern.js';
 import { applyFloorTime, followStoryTime, normalizeDateText, parseDateRange } from './time.js';
@@ -35,7 +36,7 @@ export async function runUpdate({ manual = false } = {}) {
     let figureCount = 0;
 
     await applyFloorTime(data, s);
-    const msgs = buildStatePrompt(windowFloors, data, s);
+    const msgs = buildStatePrompt(windowFloors, data, s, await getPersonas());
     const res = await chatComplete(msgs);
     const parsed = parseStateJson(res);
     if (getChatKey() !== chatKey) { toastr.info('已切换聊天, 这次的更新结果作废'); return; }
@@ -56,6 +57,9 @@ export async function runUpdate({ manual = false } = {}) {
     }
     run.date = merged.currentDate || '';
     merged.runs = [...(Array.isArray(merged.runs) ? merged.runs : []), run].slice(-30);
+    const personas = await getPersonas();
+    parsed.figures = dropPersonaFigures(parsed.figures, personas);
+    const asked = collectProposals(merged, parsed.know_changes, personas, windowFloors);
     if (parsed.figures.length) {
       merged = mergeFigures(merged, parsed.figures, windowFloors, s);
       figureCount = parsed.figures.length;
@@ -67,6 +71,8 @@ export async function runUpdate({ manual = false } = {}) {
     await refreshInjection(merged);
 
     toastr.success(figureCount ? `已更新: ${figureCount} 位人物状态` : '本次没有识别到新内容, 但已推进进度');
+    if (asked) toastr.info(`有 ${asked} 条身份变化等你确认，点 🎭 查看`, '马甲', { timeOut: 10000 });
+    updatePersonaBadge(merged);
     await renderFloatPanel();
 
     checkTimelineFirewall(merged);
@@ -94,9 +100,10 @@ export async function onMessageDeletedOrSwiped(messageId) {
   const id = typeof messageId === 'number' ? messageId : parseInt(messageId, 10);
   if (!Number.isNaN(id)) await rollbackFrom(id);
   await followStoryTime();
+  updatePersonaBadge(await getData());
 }
 
 export async function onChatChanged() {
   if (!$('#hsim-island [data-act="view"]').hasClass('active')) closeSidePanel(); // 别的聊天的编辑页不能留着
-  try { await followStoryTime({ forceSync: true }); } catch (e) { console.warn('[历史模拟器] 切换聊天后刷新失败', e); }
+  try { await followStoryTime({ forceSync: true }); updatePersonaBadge(await getData()); } catch (e) { console.warn('[历史模拟器] 切换聊天后刷新失败', e); }
 }

@@ -27,6 +27,7 @@ export function emptyData() {
     figures: {}, aliases: {}, lastFloor: -1,
     currentDate: '', // 当前故事时间
     currentTime: '', dateFloor: -1, dateSource: '', dateSkipped: '', // 时刻/来自哪一楼/来源/被判为作品内日期而忽略的文字
+    know: {}, knowPending: [], knowRejected: [], // 谁识破了哪个马甲 / 等你确认的 / 你否掉的
     runs: [], // 最近几次自动更新的记录 {top, prevLast, prevDate, date}, 重刷时据此退回进度和日期
   };
 }

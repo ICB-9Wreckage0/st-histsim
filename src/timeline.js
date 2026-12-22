@@ -1,3 +1,4 @@
+import { getPersonas, isPersonaFigure } from './personas.js';
 import { chatComplete } from './api.js';
 import { refreshInjection } from './inject.js';
 import { sanitizeJsonString, scanObjects } from './json.js';
@@ -139,7 +140,9 @@ export async function autoFillTimelines() {
   const anchor = parseDateRange(data.currentDate);
   if (!anchor) return; // 还不知道故事时间, 分不出已发生和未发生
   const recent = (await getAiFloors()).slice(-Math.max(5, s.interval)).map(m => extractStoryText(m.message)).join('\n');
+  const personas = await getPersonas();
   const todo = Object.entries(data.figures)
+    .filter(([n]) => !isPersonaFigure(personas, n))
     .filter(([n, f]) => needsAutoTimeline(n, f, data.aliases[n], anchor))
     .filter(([n]) => [n, ...(data.aliases[n] || [])].some(k => k && recent.includes(k)))
     .slice(0, AUTO_TL_PER_ROUND).map(([n]) => n);
