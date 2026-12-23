@@ -1,5 +1,6 @@
 import { refreshInjection } from './inject.js';
 import { renderFloatPanel } from './panel.js';
+import { currentScene } from './scene.js';
 import { getData, getSettings, saveData } from './storage.js';
 import { getAiFloors } from './tavern.js';
 import { checkTimelineFirewall } from './timeline.js';
@@ -237,6 +238,8 @@ export async function applyFloorTime(data, s) {
   return changed;
 }
 
+let lastScene = ''; // 换了在场的人也要刷新面板
+
 /** 只更新时间(不调用 AI): 每次来新楼层、重刷、删楼、编辑、切换聊天后都会跑 */
 export async function followStoryTime({ forceSync = false } = {}) {
   const s = await getSettings();
@@ -246,7 +249,9 @@ export async function followStoryTime({ forceSync = false } = {}) {
   if (changed) await saveData(data);
   if (forceSync) await refreshInjection(data);
   else if (data.currentDate !== before && Object.keys(data.figures).length) await refreshInjection(data);
-  if (changed || forceSync) await renderFloatPanel();
+  const sc = currentScene(), key = JSON.stringify([sc.known, sc.names]);
+  if (changed || forceSync || key !== lastScene) await renderFloatPanel();
+  lastScene = key;
   if (data.currentDate !== before) checkTimelineFirewall(data);
 }
 

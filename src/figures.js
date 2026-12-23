@@ -4,6 +4,7 @@ import { BASE_FIELD_KEYS, CHANGE_TYPE_LABEL, STAGES, STAGE_LABEL, TEMPLATE_FIELD
 import { refreshInjection } from './inject.js';
 import { sanitizeJsonString } from './json.js';
 import { renderFloatPanel } from './panel.js';
+import { parsePresent, presentFigures, presentInFloors } from './scene.js';
 import { getData, getSettings, saveData } from './storage.js';
 import { bucketTimeline, extractStoryText } from './time.js';
 
@@ -100,13 +101,17 @@ export async function rerollFigure(name, fieldsOverride) {
 }
 
 export function buildStatePrompt(windowFloors, data, s, personas = []) {
-  const scene = windowFloors.map(m => `[#${m.message_id} ${m.name}] ${extractStoryText(m.message)}`).join('\n\n');
+  const scene = windowFloors.map(m => {
+    const here = parsePresent(m.message);
+    return `[#${m.message_id} ${m.name}${here ? ` | 在场: ${here.join('、') || '无'}` : ''}] ${extractStoryText(m.message)}`;
+  }).join('\n\n');
 
   // 成本优化: 不管有多少个人物记录在案, 只把这次剧情片段里实际提到名字/别名的人物
   // 塞进"已知名单"和"已有记录"里——没提到的人物完全不占这次请求的 token,
   // 玩得越久、记录的人物越多, 省下的比例越明显。
-  const allNames = Object.keys(data.figures);
-  const relevantNames = allNames.filter(name => {
+  const present = presentInFloors(windowFloors);
+  const allNames = present ? presentFigures(data, present) : Object.keys(data.figures);
+  const relevantNames = present ? allNames : allNames.filter(name => {
     const al = data.aliases[name] || [];
     return [name, ...al].some(cand => cand && scene.includes(cand));
   });
@@ -128,6 +133,7 @@ export function buildStatePrompt(windowFloors, data, s, personas = []) {
     '严格要求:',
     '- 片段里如果夹有作品正文(小说、剧本、诗文、文章、书信原文等)，作品内部的人物、事件和时间都不是剧情：不要为作品里的角色建记录，也不要把作品情节写成某人的经历。只记录"谁写了/读了/谈到这部作品"这类真正发生在剧情里的事。',
     '- 只记录明确具有创作者身份、且在片段中有实际戏份的角色，普通角色、纯路人不记录。',
+    '- 只记录在场的人：和主角在同一场景里亲自出现的。只被提到、写信来、被转述或回忆、身在别处的人，不要建记录，也不要更新。片段开头标了"在场"名单的，以名单为准。',
     '- stage 只能是以下之一: Idea(构思中) / Sketching(草图或大纲) / Drafting(初稿中) / Revising(修改中) / Finalizing(定稿中) / Completed(已完成未发表) / Published(已发表首演展出)。没有足够信息判断时，保留角色已有的旧阶段，不要瞎猜跳跃。',
     ...[...BASE_FIELD_KEYS, ...TEMPLATE_FIELD_OPTIONS.map(f => f.key)].map(k => `- ${k} 字段: ${getFieldPrompt(k, s)}`),
     ...customFields.filter(cf => cf && cf.key && cf.prompt).map(cf => `- ${cf.key} 字段(用户自定义，标签"${cf.label || cf.key}"): ${cf.prompt}`),

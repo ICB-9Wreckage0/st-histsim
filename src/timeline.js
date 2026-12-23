@@ -4,6 +4,7 @@ import { refreshInjection } from './inject.js';
 import { sanitizeJsonString, scanObjects } from './json.js';
 import { busy } from './main.js';
 import { renderFloatPanel } from './panel.js';
+import { currentScene, presentFigures } from './scene.js';
 import { getData, getSettings, saveData } from './storage.js';
 import { ctx, getAiFloors, getChatKey } from './tavern.js';
 import { compareToAnchor, extractStoryText, normalizeDateText, parseDateRange } from './time.js';
@@ -141,10 +142,12 @@ export async function autoFillTimelines() {
   if (!anchor) return; // 还不知道故事时间, 分不出已发生和未发生
   const recent = (await getAiFloors()).slice(-Math.max(5, s.interval)).map(m => extractStoryText(m.message)).join('\n');
   const personas = await getPersonas();
+  const scene = currentScene();
+  const here = scene.known ? presentFigures(data, scene.names) : null; // 只给在场的人补, 省请求
   const todo = Object.entries(data.figures)
     .filter(([n]) => !isPersonaFigure(personas, n) && !personas.some(p => ownerOf(p) === n))
     .filter(([n, f]) => needsAutoTimeline(n, f, data.aliases[n], anchor))
-    .filter(([n]) => [n, ...(data.aliases[n] || [])].some(k => k && recent.includes(k)))
+    .filter(([n]) => (here ? here.includes(n) : [n, ...(data.aliases[n] || [])].some(k => k && recent.includes(k))))
     .slice(0, AUTO_TL_PER_ROUND).map(([n]) => n);
   if (!todo.length) return;
   autoTlBusy = true;
@@ -186,8 +189,10 @@ export async function autoFillTimelines() {
 export function checkTimelineFirewall(data) {
   if (!data.currentDate) return;
   const warnings = [];
+  const scene = currentScene();
+  const here = scene.known ? presentFigures(data, scene.names) : null;
   for (const [name, f] of Object.entries(data.figures || {})) {
-    if (!f.not_yet || !f.not_yet.length) continue;
+    if (!f.not_yet || !f.not_yet.length || (here && !here.includes(name))) continue;
     const anchor = parseDateRange(data.currentDate);
     const due = !anchor ? [] : f.not_yet.filter(it => { const d = parseDateRange(it.date); return d && compareToAnchor(d, anchor) === 'past'; });
     if (due.length) {

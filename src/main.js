@@ -4,6 +4,7 @@ import { refreshInjection } from './inject.js';
 import { parseStateJson } from './json.js';
 import { closeSidePanel, renderFloatPanel, updatePersonaBadge } from './panel.js';
 import { collectProposals, dropPersonaFigures, getPersonas } from './personas.js';
+import { keepPresent } from './scene.js';
 import { getData, getSettings, saveData } from './storage.js';
 import { getChatKey, getNewFloors } from './tavern.js';
 import { applyFloorTime, followStoryTime, normalizeDateText, parseDateRange } from './time.js';
@@ -58,7 +59,7 @@ export async function runUpdate({ manual = false } = {}) {
     run.date = merged.currentDate || '';
     merged.runs = [...(Array.isArray(merged.runs) ? merged.runs : []), run].slice(-30);
     const personas = await getPersonas();
-    parsed.figures = dropPersonaFigures(parsed.figures, personas);
+    parsed.figures = keepPresent(dropPersonaFigures(parsed.figures, personas), windowFloors);
     const asked = collectProposals(merged, parsed.know_changes, personas, windowFloors);
     if (parsed.figures.length) {
       merged = mergeFigures(merged, parsed.figures, windowFloors, s);
@@ -70,7 +71,7 @@ export async function runUpdate({ manual = false } = {}) {
     await saveData(merged);
     await refreshInjection(merged);
 
-    toastr.success(figureCount ? `已更新: ${figureCount} 位人物状态` : '本次没有识别到新内容, 但已推进进度');
+    toastr.success(figureCount ? `已更新: ${figureCount} 位在场人物的状态` : '在场的人没有新的创作状态, 进度已推进');
     if (asked) toastr.info(`有 ${asked} 条身份变化等你确认，点 🎭 查看`, '马甲', { timeOut: 10000 });
     updatePersonaBadge(merged);
     await renderFloatPanel();

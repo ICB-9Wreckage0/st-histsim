@@ -7,6 +7,8 @@ import { openLettersPanel } from './letters.js';
 import { openPersonaPanel } from './personas-panel.js';
 import { runUpdate } from './main.js';
 import { openSettings } from './settings-panel.js';
+import { cardKey, ownerOf } from './personas.js';
+import { currentScene, presentFigures, sameName } from './scene.js';
 import { getData, getSettings, saveData } from './storage.js';
 import { HSIM_STYLES } from './styles.js';
 import { openTemplateSettings } from './template-panel.js';
@@ -226,10 +228,17 @@ body.hsim-theme-light .hsim-island-icon {
 </style>
 `;
 
+let awayOpen = false; // 「不在场」那一栏是不是展开着
+
 export function buildFloatBodyHtml(data, s) {
   const names = Object.keys(data.figures || {});
   if (!names.length) return `<div class="hsim-island-empty">还没有记录任何创作者状态<br>写几轮剧情或点▶️"立即更新"</div>`;
   const presets = getTemplatePresets(s);
+  const scene = currentScene();
+  const here = scene.known ? presentFigures(data, scene.names) : names;
+  const away = names.filter(n => !here.includes(n));
+  const me = [ownerOf({}), ...((s.personas || {})[cardKey()] || []).map(ownerOf)]; // 你自己不用列
+  const others = scene.names.filter(n => !/^[我你]$/.test(n) && !me.some(x => sameName(n, x)));
 
   const anchorHtml = `
     <div class="hsim-anchor">
@@ -237,9 +246,10 @@ export function buildFloatBodyHtml(data, s) {
       <div class="hsim-anchor-value">当前：${data.currentDate ? escapeHtml([data.currentDate, data.currentTime].filter(Boolean).join(' ')) : '未知(楼层里还没有时间标记)'}</div>
       ${data.currentDate ? `<div style="font-size:0.78em; opacity:0.65; margin-top:2px;">${({ bbs: `自动读取自第 ${data.dateFloor} 楼(柏宝书时间标签)`, header: `自动读取自第 ${data.dateFloor} 楼(时间栏)`, ai: 'AI 从剧情推断, 楼层里没有时间标记' })[data.dateSource] || '手动设定'}</div>` : ''}
       ${data.dateSkipped ? `<div style="font-size:0.78em; color:#fbbf24; margin-top:2px;">已忽略疑似作品里的时间：${escapeHtml(data.dateSkipped)}</div>` : ''}
+      <div class="hsim-scene" style="font-size:0.85em; margin-top:4px;">${scene.known ? `在场：${others.length ? escapeHtml(others.join('、')) : '没有别人'}` : '<span style="color:#fbbf24;">最新一楼没有状态栏，认不出谁在场，先全部列出</span>'}</div>
     </div>`;
 
-  const cardsHtml = names.map(n => {
+  const cardHtml = (n) => {
     const f = data.figures[n];
     const icon = TYPE_ICON[f.type] || '👤';
     const typeLabel = TYPE_LABEL_CN[f.type] || f.type || '未知';
@@ -350,9 +360,11 @@ export function buildFloatBodyHtml(data, s) {
           </details>
         </div>
       </div>`;
-  }).join('');
+  };
 
-  return anchorHtml + cardsHtml;
+  return anchorHtml
+    + (here.map(cardHtml).join('') || '<div class="hsim-island-empty">在场的人还没有创作状态记录</div>')
+    + (away.length ? `<details class="hsim-spoiler hsim-away" ${awayOpen ? 'open' : ''}><summary>▶ 不在场 · ${away.length} 人</summary>${away.map(cardHtml).join('')}</details>` : '');
 }
 
 export let hsimIslandBuilt = false;
@@ -452,6 +464,7 @@ export function ensureFloatPanel() {
     // 而不是用一个远大于实际内容的固定值——不然动画大部分时间"看起来没变化", 到最后
     // 突然收完/弹出, 显得很突兀。收起前先强制重排一次, 保证浏览器先应用"真实高度"这个
     // 起点, 再降到 0 才会触发平滑过渡, 而不是直接从 none/auto 跳过去。
+    $info.on('click', '.hsim-away > summary', (e) => { awayOpen = !e.currentTarget.parentNode.open; });
     $info.on('click', '.hsim-fig-menu-btn', (e) => {
       e.stopPropagation();
       const name = $(e.currentTarget).data('name');
