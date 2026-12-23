@@ -11,7 +11,7 @@ const attr = (s) => escapeHtml(s).replace(/"/g, '&quot;');
 const canPick = () => typeof window.showDirectoryPicker === 'function';
 const picked = new Map(); // 不支持长期许可的浏览器: 这次打开期间选过的文件 { name, files:[{dir,name,file}] }
 
-function idb(mode, fn) {
+export function idb(mode, fn) {
   return new Promise((ok, fail) => {
     const open = indexedDB.open(`${APP}_library`, 1);
     open.onupgradeneeded = () => open.result.createObjectStore('folders');
@@ -25,27 +25,61 @@ function idb(mode, fn) {
 }
 const key = () => cardKey() || 'default';
 
-/** 拿到已授权的文件夹。ask: 由你的点击触发时, 可以弹浏览器的许可框 */
-async function getRoot(ask) {
-  if (picked.has(key())) return { root: picked.get(key()) };
+const KINDS = ['letters', 'articles'];
+const own = (kind) => `${key()}|${kind}`; // 某一页自己的文件夹; key() 是两页共用的上一层
+
+async function stored(k, ask) {
+  if (picked.has(k)) return { root: picked.get(k) };
   if (!canPick()) return { root: null };
-  const handle = await idb('readonly', s => s.get(key())).catch(() => null);
+  const handle = await idb('readonly', s => s.get(k)).catch(() => null);
   if (!handle) return { root: null };
   let p = await handle.queryPermission({ mode: 'read' });
   if (p !== 'granted' && ask) p = await handle.requestPermission({ mode: 'read' }).catch(() => 'prompt');
   return p === 'granted' ? { root: handle } : { root: null, waiting: handle.name };
 }
-async function pickFolder() {
-  const handle = await window.showDirectoryPicker({ id: APP, mode: 'read' });
-  await idb('readwrite', s => s.put(handle, key()));
-  picked.delete(key());
+/** 共用的那个文件夹是不是也管这一页: 比如它其实是专放书信的, 文章页就不能拿来用 */
+function fits(kind, root, dirs) {
+  const other = KINDS.find(k => k !== kind);
+  return !!guessDir(kind, dirs) || GUESS[kind].test(root.name) || !GUESS[other].test(root.name);
 }
-function takeFiles(files) {
+/** 拿到这一页要读的文件夹。ask: 由你的点击触发时, 可以弹浏览器的许可框 */
+async function getRoot(kind, ask) {
+  const mine = await stored(own(kind), ask);
+  if (mine.root || mine.waiting) return mine;
+  const shared = await stored(key(), ask);
+  if (!shared.root) return shared.waiting && !fits(kind, { name: shared.waiting }, []) ? { root: null } : shared;
+  return fits(kind, shared.root, await subfolders(shared.root)) ? shared : { root: null };
+}
+/** 选的是装着书信、文章的上一层, 就两页共用; 选的是专门的文件夹, 就只归这一页 */
+async function keepRoot(kind, root) {
+  const dirs = await subfolders(root), shared = !!guessDir(kind, dirs);
+  const put = async (k, v) => {
+    if (v && v.files) { picked.set(k, v); return; }
+    picked.delete(k);
+    if (canPick()) await idb('readwrite', s => (v ? s.put(v, k) : s.delete(k)));
+  };
+  await put(shared ? key() : own(kind), root);
+  const changed = shared ? KINDS.filter(k => k === kind || guessDir(k, dirs)) : [kind];
+  if (shared) for (const k of changed) await put(own(k), null);
+  for (const k of changed) await rememberDir(k, undefined); // 换了文件夹, 以前选的子文件夹作废
+}
+async function pickFolder(kind) {
+  await keepFor(kind, await window.showDirectoryPicker({ id: APP, mode: 'read' }));
+}
+/** 马甲页选文件夹: 选的是上一层就和书信、文章共用, 否则只用来找马甲文件 */
+async function keepForPersonas(root) {
+  const dirs = await subfolders(root), kind = KINDS.find(k => guessDir(k, dirs));
+  if (kind) { await keepRoot(kind, root); return; }
+  if (root.files) picked.set(own('personas'), root);
+  else { picked.delete(own('personas')); await idb('readwrite', s => s.put(root, own('personas'))); }
+}
+async function keepFor(kind, root) { return kind === 'personas' ? keepForPersonas(root) : keepRoot(kind, root); }
+async function takeFiles(kind, files) {
   const list = [...files].map(file => {
     const parts = (file.webkitRelativePath || file.name).split('/');
     return { name: parts.pop(), root: parts.shift() || '', dir: parts.join('/'), file };
   });
-  if (list.length) picked.set(key(), { name: list[0].root, files: list });
+  if (list.length) await keepFor(kind, { name: list[0].root, files: list });
 }
 
 async function subfolders(root) {
@@ -90,26 +124,32 @@ async function rememberDir(kind, dir) {
 
 /** 打开某一类资料。没有文件夹可读时返回 { files: null }, 页面上显示"选文件夹" */
 export async function openFolder(kind, ask = true) {
-  const { root, waiting } = await getRoot(ask);
-  if (!root) return { files: null, waiting };
+  const { root, waiting } = await getRoot(kind, ask);
+  if (!root) return { kind, files: null, waiting };
   try {
     const dirs = await subfolders(root), dir = await chosenDir(kind, dirs);
-    return { root: root.name, dirs, dir, files: await filesIn(root, dir) };
+    return { kind, root: root.name, dirs, dir, files: await filesIn(root, dir) };
   } catch (e) {
     console.warn('[历史模拟器] 文件夹读不出来', e);
-    return { files: null, lost: root.name };
+    return { kind, files: null, lost: root.name };
   }
 }
 /** 资料文件夹里(或它下一层)名叫 name 的文件 */
 export async function findFile(name) {
-  const { root } = await getRoot(false);
-  if (!root) return null;
-  if (root.files) { const f = root.files.find(x => x.name === name && !x.dir.includes('/')); return f ? { name, file: async () => f.file } : null; }
-  for (const d of ['', ...await subfolders(root)]) {
-    try {
-      const h = await (d ? await root.getDirectoryHandle(d) : root).getFileHandle(name);
-      return { name, file: () => h.getFile() };
-    } catch (e) { /* 这一层没有 */ }
+  for (const k of [own('personas'), key(), ...KINDS.map(own)]) {
+    const { root } = await stored(k, false);
+    if (!root) continue;
+    if (root.files) {
+      const f = root.files.find(x => x.name === name && !x.dir.includes('/'));
+      if (f) return { name, file: async () => f.file };
+      continue;
+    }
+    for (const d of ['', ...await subfolders(root).catch(() => [])]) {
+      try {
+        const h = await (d ? await root.getDirectoryHandle(d) : root).getFileHandle(name);
+        return { name, file: () => h.getFile() };
+      } catch (e) { /* 这一层没有 */ }
+    }
   }
   return null;
 }
@@ -119,7 +159,7 @@ export function folderBar(f) {
   if (!f.files) {
     const why = f.waiting ? `需要你允许浏览器继续读取「${escapeHtml(f.waiting)}」。`
       : f.lost ? `「${escapeHtml(f.lost)}」读不出来，可能改了名或移走了。`
-        : '选一次你放资料的文件夹（里面有书信、文章这些子文件夹的那一层），以后打开就直接读。';
+        : `选你放${f.kind === 'letters' ? '书信' : '文章'}的文件夹。也可以选它的上一层，书信、文章都在里面的话，两页就都能读到。`;
     return `<div style="font-size:0.85em; margin-bottom:10px;">${why}文件留在原处，不会复制进酒馆，也不会发给 AI。${canPick() || f.waiting ? '' : '<br><br>你现在的浏览器记不住文件夹，每次刷新酒馆后要重选。用 Chrome 或 Edge 打开 127.0.0.1 就只需要选一次。'}</div>
       ${f.waiting ? '<button type="button" id="hsim_fd_allow" class="hsim-btn">继续读取</button>' : ''}
       <button type="button" id="hsim_fd_pick" class="hsim-btn" style="${f.waiting ? ghost : ''}">📁 选文件夹</button>
@@ -132,16 +172,17 @@ export function folderBar(f) {
       <input type="file" id="hsim_fd_files" webkitdirectory multiple style="display:none;">
     </div>`;
 }
-export function bindFolderBar($info, ns, kind, reopen) {
+export function bindFolderBar($info, kind, reopen) {
+  $info.off('.hsimFolder'); // 三个页面共用这几个按钮, 只留当前这一页的
   const safe = (fn) => async (e) => { try { await fn(e); } catch (err) { if (err && err.name !== 'AbortError') toastr.error('打不开文件夹: ' + err.message); } };
-  $info.on(`click.${ns}`, '#hsim_fd_allow', () => reopen());
-  $info.on(`click.${ns}`, '#hsim_fd_pick', safe(async () => {
+  $info.on('click.hsimFolder', '#hsim_fd_allow', () => reopen());
+  $info.on('click.hsimFolder', '#hsim_fd_pick', safe(async () => {
     if (!canPick()) { $info.find('#hsim_fd_files').trigger('click'); return; }
-    await pickFolder();
+    await pickFolder(kind);
     reopen();
   }));
-  $info.on(`change.${ns}`, '#hsim_fd_files', (e) => { takeFiles(e.target.files || []); reopen(); });
-  $info.on(`change.${ns}`, '#hsim_fd_dir', safe(async (e) => { await rememberDir(kind, String($(e.target).val())); reopen(); }));
+  $info.on('change.hsimFolder', '#hsim_fd_files', safe(async (e) => { await takeFiles(kind, e.target.files || []); reopen(); }));
+  $info.on('change.hsimFolder', '#hsim_fd_dir', safe(async (e) => { await rememberDir(kind, String($(e.target).val())); reopen(); }));
 }
 /** 只读地看一篇全文 */
 export function showText({ title, sub, text, act, ns, back }) {

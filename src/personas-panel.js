@@ -1,5 +1,5 @@
 import { refreshInjection } from './inject.js';
-import { findFile, readText } from './library.js';
+import { bindFolderBar, findFile, readText } from './library.js';
 import { closeSidePanel, showSidePanel, updatePersonaBadge } from './panel.js';
 import { cleanLeftovers, decideProposal, exportPersonas, findPersona, getPersonas, importPersonas, isEffective, knowledgeOf, LEVEL_LABEL, newId, ownerOf, personaLeftovers, savePersonas, setKnowledge } from './personas.js';
 import { getData, saveData } from './storage.js';
@@ -21,7 +21,7 @@ async function commit(data) {
   updatePersonaBadge(data);
 }
 
-export async function openPersonaPanel() {
+export async function openPersonaPanel(picking = false) {
   const personas = await getPersonas(), data = await getData();
   const pending = (data.knowPending || []).filter(x => personas.some(p => p.id === x.pid));
   const left = personaLeftovers(data, personas);
@@ -54,6 +54,7 @@ export async function openPersonaPanel() {
         <div style="font-size:0.8em; opacity:0.7;">${escapeHtml(ownerOf(p) || '？')}${p.field ? ' · ' + escapeHtml(p.field) : ''}</div>
         ${chips(p, 'know', '#22c55e')}${chips(p, 'suspect', '#f59e0b')}
       </div>`).join('') || '<div style="opacity:0.6; padding:8px 0;">还没有马甲。可以一个个添加，也可以导入文件。</div>'}
+      ${!file ? `<div style="${card}"><div style="font-size:0.85em;">${picking ? `刚选的文件夹里没有找到 ${PERSONA_FILE}。它要直接放在那个文件夹里，或者在它的下一层。` : `没有找到 ${PERSONA_FILE}。选它所在的文件夹（或上一层），以后文件改了就能在这里一键读取。`}</div><button type="button" id="hsim_fd_pick" class="hsim-btn" style="${small} margin-top:6px; ${ghost}">📁 选文件夹</button><input type="file" id="hsim_fd_files" webkitdirectory multiple style="display:none;"></div>` : ''}
       <div style="display:flex; gap:8px; margin-top:10px;">
         <button type="button" id="hsim_ps_add" class="hsim-btn" style="flex:1; margin-top:0;">＋ 新马甲</button>
         <button type="button" id="hsim_ps_import" class="hsim-btn" style="flex:1; margin-top:0; ${ghost}">导入</button>
@@ -63,6 +64,7 @@ export async function openPersonaPanel() {
       <button type="button" id="hsim_ps_close" class="hsim-btn" style="${ghost}">✕ 关闭</button>
     </div>`, 'personas');
   $info.off('.hsimPersona');
+  bindFolderBar($info, 'personas', () => openPersonaPanel(true));
   const on = (ev, sel, fn) => $info.on(`${ev}.hsimPersona`, sel, async (e) => { try { await fn(e); } catch (err) { toastr.error(err.message); } });
   on('click', '#hsim_ps_close', () => closeSidePanel());
   on('click', '#hsim_ps_add', () => openPersonaEditor(null));

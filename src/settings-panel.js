@@ -1,7 +1,8 @@
 import { cleanKey, fetchModels } from './api.js';
-import { DEFAULT_SETTINGS, getTemplatePresets } from './constants.js';
+import { openBackupPanel } from './backup.js';
+import { DEFAULT_SETTINGS } from './constants.js';
 import { clearStates } from './dialogs.js';
-import { closeSidePanel, renderFloatPanel, showSidePanel } from './panel.js';
+import { closeSidePanel, showSidePanel } from './panel.js';
 import { getSettings, saveSettings } from './storage.js';
 import { applyTheme, getEffectiveAccent } from './theme.js';
 
@@ -95,21 +96,7 @@ export async function openSettings() {
         <button type="button" id="hsim_theme_reset" class="hsim-btn" style="flex:1; margin-top:0; background:rgba(0,0,0,0); border:1px solid rgba(var(--hsim-accent-rgb),0.3); color:var(--hsim-panel-text); box-shadow:none;">🔄 重置默认</button>
       </div>
       <hr class="hsim-divider">
-      <details class="hsim-intro-details">
-        <summary>💾 设置的导出/导入 <span class="hsim-intro-toggle-text">(备份或转移到其它设备)</span></summary>
-        <div style="padding-top:8px;">
-          <div style="font-size:0.78em; opacity:0.7; margin-bottom:6px;">导出内容: 模板版本、自定义字段、每字段自定义提示词、主题配色等全局设置; 不含具体人物数据(那些按对话单独保存, 不在这里)。</div>
-          <textarea id="hsim_export_area" class="hsim-input" rows="4" readonly style="width:100%; font-size:0.72em; margin-bottom:6px; box-sizing:border-box;" placeholder="点下面按钮生成"></textarea>
-          <div style="display:flex; gap:8px;">
-            <button type="button" id="hsim_export_gen" class="hsim-btn" style="flex:1; margin-top:0; background:rgba(var(--hsim-accent-rgb),0.15); color:var(--hsim-panel-text); box-shadow:none;">📤 生成</button>
-            <button type="button" id="hsim_export_copy" class="hsim-btn" style="flex:1; margin-top:0; background:rgba(var(--hsim-accent-rgb),0.15); color:var(--hsim-panel-text); box-shadow:none;">📋 复制</button>
-          </div>
-          <hr class="hsim-divider" style="margin:14px 0;">
-          <div style="font-size:0.78em; opacity:0.7; margin-bottom:6px;">导入: 粘贴之前导出的 JSON, 会覆盖当前的模板版本/自定义字段/配色等全局设置(不影响已有的人物数据)。</div>
-          <textarea id="hsim_import_area" class="hsim-input" rows="4" style="width:100%; font-size:0.72em; margin-bottom:6px; box-sizing:border-box;" placeholder="粘贴导出的 JSON 到这里"></textarea>
-          <button type="button" id="hsim_import_apply" class="hsim-btn" style="margin-top:0; background:rgba(0,0,0,0); border:1px solid rgba(var(--hsim-accent-rgb),0.3); color:var(--hsim-panel-text); box-shadow:none;">📥 导入并应用</button>
-        </div>
-      </details>
+      <button type="button" id="hsim_open_backup" class="hsim-btn" style="margin-top:0; background:rgba(var(--hsim-accent-rgb),0.15); color:var(--hsim-panel-text); box-shadow:none;">💾 备份与恢复</button>
       <hr class="hsim-divider">
       <button type="button" id="hsim_settings_clear" class="hsim-btn" style="background:linear-gradient(135deg,#ef4444,#b91c1c); margin-top:0; padding:6px 10px; font-size:0.82em;">🗑️ 清空本局记录</button>
       <div style="display:flex; gap:8px; margin-top:14px;">
@@ -170,47 +157,7 @@ export async function openSettings() {
     applyTheme({ theme: pendingTheme, accentColorLight: pendingAccentLight, accentColorDark: pendingAccentDark });
   });
   $info.on('click.hsimSettings', '#hsim_settings_clear', () => clearStates());
-  $info.on('click.hsimSettings', '#hsim_export_gen', async () => {
-    const cur = await getSettings();
-    const exportable = {
-      templatePresets: getTemplatePresets(cur),
-      fieldPrompts: cur.fieldPrompts || {},
-      customFields: cur.customFields || [],
-      theme: cur.theme,
-      accentColorLight: cur.accentColorLight,
-      accentColorDark: cur.accentColorDark,
-      accentPresets: cur.accentPresets || [],
-      interval: cur.interval,
-      maxWindowFloors: cur.maxWindowFloors,
-      maxTimelineLen: cur.maxTimelineLen,
-      source: cur.source,
-    };
-    $info.find('#hsim_export_area').val(JSON.stringify(exportable, null, 2));
-    toastr.success('已生成，可以复制了');
-  });
-  $info.on('click.hsimSettings', '#hsim_export_copy', async () => {
-    const $area = $info.find('#hsim_export_area');
-    const text = $area.val();
-    if (!text) { toastr.warning('先点"生成"'); return; }
-    try {
-      await navigator.clipboard.writeText(text);
-      toastr.success('已复制到剪贴板');
-    } catch (e) {
-      $area[0].select();
-      toastr.info('自动复制失败，文字已帮你选中，手动复制一下');
-    }
-  });
-  $info.on('click.hsimSettings', '#hsim_import_apply', async () => {
-    const raw = String($info.find('#hsim_import_area').val() || '').trim();
-    if (!raw) { toastr.warning('先粘贴要导入的内容'); return; }
-    let parsed;
-    try { parsed = JSON.parse(raw); } catch (e) { toastr.error('不是合法的 JSON，导入失败'); return; }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { toastr.error('格式不对，导入失败'); return; }
-    await saveSettings(parsed);
-    toastr.success('导入成功，重新打开设置/模板面板即可看到');
-    await renderFloatPanel();
-    closeSidePanel();
-  });
+  $info.on('click.hsimSettings', '#hsim_open_backup', async () => { applyTheme(await getSettings()); openBackupPanel(); });
 
   const rerenderPresets = (presets) => {
     const html2 = (presets && presets.length) ? presets.map(c => `

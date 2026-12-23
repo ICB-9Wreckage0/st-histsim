@@ -8,15 +8,17 @@ import { escapeHtml } from './util.js';
 const attr = (s) => escapeHtml(s).replace(/"/g, '&quot;');
 const VENUE = /报|评论|信使|羽毛|杂志|画刊|月刊|周刊|年鉴|小册子|出版/;
 
-/** 文件名: 两个相同大写字母是笔名缩写, 末尾可以带"-刊物日期"。0 开头的当作笔记。 */
+/** 文件名: 日期可以在最前面, 也可以和刊物一起在最后("-刊物日期"); 两个相同大写字母是笔名缩写。0 开头的当作笔记。 */
 export function guessArticle(name) {
   let rest = String(name).replace(/\.(txt|md)$/i, '').trim();
   const isNote = /^0/.test(rest);
   rest = rest.replace(/^[0@]+/, '').trim();
   const a = { id: name, isNote, title: '', pen: '', venue: '', date: '' };
+  const head = rest.match(/^((?:1[6-9]|20)\d{2}\s*[-年\/.]\s*\d{1,2}\s*[-月\/.]\s*\d{1,2})\s*[日号]?\s*(?=\D)/);
+  if (head && normalizeDateText(head[1] + (/[年月]/.test(head[1]) ? '日' : ''))) { a.date = normalizeDateText(head[1] + (/[年月]/.test(head[1]) ? '日' : '')); rest = rest.slice(head[0].length).trim(); }
   const pen = rest.match(/^([A-Z])\1/);
   if (pen) { a.pen = pen[0]; rest = rest.slice(2).trim(); }
-  const d = rest.match(/[-\s]*((?:1[6-9]|20)\d{2}-\d{1,2}(?:-\d{1,2})?)\s*$/);
+  const d = !a.date && rest.match(/[-\s]*((?:1[6-9]|20)\d{2}-\d{1,2}(?:-\d{1,2})?)\s*$/);
   if (d) { a.date = normalizeDateText(d[1]); rest = rest.slice(0, d.index).trim(); }
   const i = rest.lastIndexOf('-');
   if (i > 0 && VENUE.test(rest.slice(i + 1))) { a.venue = rest.slice(i + 1).trim(); rest = rest.slice(0, i).trim(); }
@@ -49,11 +51,13 @@ export async function openArticlesPanel(filter = '') {
       <button type="button" id="hsim_ar_close" class="hsim-btn" style="background:rgba(var(--hsim-accent-rgb),0.15); color:var(--hsim-panel-text); box-shadow:none;">✕ 关闭</button>
     </div>`, 'articles');
   $info.off('.hsimArticles');
-  bindFolderBar($info, 'hsimArticles', 'articles', () => openArticlesPanel());
+  bindFolderBar($info, 'articles', () => openArticlesPanel());
   const applyFilter = () => {
     const q = String($info.find('#hsim_ar_find').val() || '').trim().toLowerCase();
     $info.find('.hsim-article').each(function () { $(this).toggle(!q || String($(this).attr('data-find')).includes(q)); });
-    $info.find('.hsim-art-group').toggle(!q);
+    $info.find('.hsim-art-group').each(function () { // 组里一篇都没搜到, 组名也收起
+      $(this).toggle($(this).nextUntil('.hsim-art-group').filter((i, el) => el.style.display !== 'none').length > 0);
+    });
   };
   applyFilter();
   $info.on('input.hsimArticles', '#hsim_ar_find', applyFilter);

@@ -3,7 +3,7 @@
 import { APP } from './constants.js';
 import { bindFolderBar, folderBar, openFolder, readText } from './library.js';
 import { closeSidePanel, showSidePanel } from './panel.js';
-import { findPersona, getPersonas } from './personas.js';
+import { findPersona, getPersonas, ownerOf } from './personas.js';
 import { getData, saveData } from './storage.js';
 import { ctx, getChatKey, saveMetadata } from './tavern.js';
 import { compareToAnchor, normalizeDateText, parseDateRange } from './time.js';
@@ -54,6 +54,13 @@ async function saveLetters(letters) {
   cache = { key: getChatKey(), letters: JSON.parse(JSON.stringify(letters)) };
 }
 
+/** 恢复备份时用: 只补上现在没有的 */
+export async function mergeLetters(list) {
+  const now = await loadLetters();
+  const add = list.filter(l => l && l.id && l.text && !now.some(x => x.text === l.text));
+  if (add.length) await saveLetters([...now, ...add]);
+}
+
 /* ---------- 认文件名 ---------- */
 /** 按文件名猜日期、双方和笔名, 猜不出的留空给你填 */
 export function guessLetter(name, text) {
@@ -93,10 +100,12 @@ const EDITABLE = ['date', 'from', 'to', 'pen', 'arrive', 'status', 'note'];
 /** 文件夹里的信 + 你改过的几项 */
 async function readFolderLetters(files) {
   const personas = await getPersonas(), info = (await getData()).letterInfo || {};
+  const owners = [...new Set(personas.map(ownerOf))], hero = owners.length === 1 ? owners[0] : ''; // 酒馆里的名字和马甲页写的主人不同时, 用后者
   return Promise.all(files.map(async f => {
     const l = guessLetter(f.name, await readText(f));
     const p = l.pen && findPersona(personas, l.pen);
     if (p) l.pen = p.name;
+    if (hero && l.to === me()) l.to = hero;
     return Object.assign(l, { id: f.name, guess: Object.assign({}, l) }, info[f.name] || {});
   }));
 }
@@ -117,8 +126,8 @@ export async function openLettersPanel(filter = '') {
     const st = shownStatus(l, anchor);
     const color = { 预写: '#fbbf24', 草稿: '#9ca3af', 没寄出: '#9ca3af', 已送达: '#4ade80' }[st] || 'inherit';
     return `<div class="hsim-letter" data-id="${attr(l.id)}" data-find="${attr([l.date, l.from, l.to, l.pen, l.note, l.src].join(' ').toLowerCase())}" style="padding:8px 10px; margin-bottom:6px; border-radius:12px; cursor:pointer; background:rgba(var(--hsim-accent-rgb),0.07);">
-      <div style="display:flex; gap:8px;"><b style="flex:1;">${escapeHtml(l.from || '？')} → ${escapeHtml(l.to || '？')}</b><span style="font-size:0.8em; color:${color};">${st}</span></div>
-      <div style="font-size:0.8em; opacity:0.7;">${escapeHtml(l.date || '日期不详')}${l.pen ? ' · ' + escapeHtml(l.pen) : ''}${l.note ? ' · ' + escapeHtml(l.note) : ''}${l.stored ? ' · 只存在酒馆里' : ''}</div>
+      <div style="display:flex; gap:8px;"><b style="flex:1;">${escapeHtml(l.from || '？')} → ${escapeHtml(l.to || '？')}</b>${l.pen ? `<span class="hsim-pen" style="flex:none; align-self:center; font-size:0.75em; padding:1px 9px; border-radius:10px; background:rgba(var(--hsim-accent-rgb),0.3);">${escapeHtml(l.pen)}</span>` : ''}<span style="font-size:0.8em; color:${color};">${st}</span></div>
+      <div style="font-size:0.8em; opacity:0.7;">${escapeHtml(l.date || '日期不详')}${l.note ? ' · ' + escapeHtml(l.note) : ''}${l.stored ? ' · 只存在酒馆里' : ''}</div>
     </div>`;
   }).join('');
   const $info = showSidePanel(`
@@ -131,7 +140,7 @@ export async function openLettersPanel(filter = '') {
       <button type="button" id="hsim_lt_close" class="hsim-btn" style="${ghost}">✕ 关闭</button>
     </div>`, 'letters');
   $info.off('.hsimLetters');
-  bindFolderBar($info, 'hsimLetters', 'letters', () => openLettersPanel());
+  bindFolderBar($info, 'letters', () => openLettersPanel());
   const applyFilter = () => {
     const q = String($info.find('#hsim_lt_find').val() || '').trim().toLowerCase();
     $info.find('.hsim-letter').each(function () { $(this).toggle(!q || String($(this).attr('data-find')).includes(q)); });
