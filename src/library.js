@@ -103,7 +103,7 @@ export async function readText(f) {
   return t.replace(/\r\n/g, '\n').trim();
 }
 
-const GUESS = { letters: /信/, articles: /文章|作品|稿/ };
+const GUESS = { letters: /信/, articles: /文章|作品|(?<!审)稿/ };
 /** 优先名字里带"新"的, 避开"旧" */
 function guessDir(kind, dirs) {
   const hit = dirs.filter(d => GUESS[kind].test(d));
@@ -135,9 +135,9 @@ export async function openFolder(kind, ask = true) {
   }
 }
 /** 资料文件夹里(或它下一层)名叫 name 的文件 */
-export async function findFile(name) {
+export async function findFile(name, ask = false) {
   for (const k of [own('personas'), key(), ...KINDS.map(own)]) {
-    const { root } = await stored(k, false);
+    const { root } = await stored(k, ask);
     if (!root) continue;
     if (root.files) {
       const f = root.files.find(x => x.name === name && !x.dir.includes('/'));
@@ -153,6 +153,32 @@ export async function findFile(name) {
   }
   return null;
 }
+
+/** 资料文件夹里(或它下一层)名叫 dir 的文件夹, 列出其中的 json。没有这个文件夹返回 null */
+export async function findDirFiles(dir, ask = false) {
+  for (const k of [own('personas'), key(), ...KINDS.map(own)]) {
+    const { root } = await stored(k, ask);
+    if (!root) continue;
+    if (root.files) {
+      const list = root.files.filter(f => (f.dir === dir || (f.dir.endsWith('/' + dir) && f.dir.split('/').length === 2)) && /\.json$/i.test(f.name));
+      if (list.length) return list.map(f => ({ name: f.name, time: f.file.lastModified, file: async () => f.file }));
+      continue;
+    }
+    for (const d of root.name === dir ? [null] : ['', ...await subfolders(root).catch(() => [])]) {
+      let h;
+      try { h = d === null ? root : await (d ? await root.getDirectoryHandle(d) : root).getDirectoryHandle(dir); } catch (e) { continue; }
+      const out = [];
+      for await (const [name, f] of h.entries()) {
+        if (f.kind === 'file' && /\.json$/i.test(name)) out.push({ name, time: (await f.getFile()).lastModified, file: () => f.getFile() });
+      }
+      return out;
+    }
+  }
+  return null;
+}
+/** 存在浏览器里的一份副本, 原文件坏了时顶上 */
+export const storedCopy = (name) => idb('readonly', s => s.get(own('copy:' + name))).catch(() => null);
+export const keepCopy = (name, value) => idb('readwrite', s => s.put(value, own('copy:' + name))).catch(() => {});
 
 /* ---------- 书信页、文章页共用的文件夹栏 ---------- */
 const tag = 'display:inline-block; width:auto; margin:0; padding:3px 11px; border-radius:12px; font-size:0.8em; font-weight:400; line-height:1.5; cursor:pointer; ' + ghost;

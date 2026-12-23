@@ -2,6 +2,7 @@ import { CHANGE_TYPE_LABEL, STAGE_LABEL, TYPE_ICON, TYPE_LABEL_CN, TYPE_STAGE_HI
 import { openFigureActionsDialog } from './dialogs.js';
 import { rerollFigure, splitAgeAppearance } from './figures.js';
 import { openArticlesPanel } from './articles.js';
+import { openReviewPanel } from './review-panel.js';
 import { openLettersPanel } from './letters.js';
 import { openPersonaPanel } from './personas-panel.js';
 import { runUpdate } from './main.js';
@@ -374,6 +375,7 @@ export function ensureFloatPanel() {
           <button type="button" class="hsim-island-sat" data-act="letters">✉️<span class="hsim-island-tip">书信</span></button>
           <button type="button" class="hsim-island-sat" data-act="articles">📚<span class="hsim-island-tip">文章</span></button>
           <button type="button" class="hsim-island-sat" data-act="personas">🎭<span class="hsim-island-tip">马甲</span></button>
+          <button type="button" class="hsim-island-sat" data-act="review">🔍<span class="hsim-island-tip">审稿、史实</span></button>
           <button type="button" class="hsim-island-sat" data-act="template">🧩<span class="hsim-island-tip">自定义模板</span></button>
           <button type="button" class="hsim-island-sat" data-act="notyet">🕰️<span class="hsim-island-tip">生成历史时间线</span></button>
           <button type="button" class="hsim-island-sat" data-act="settings">⚙️<span class="hsim-island-tip">设置</span></button>
@@ -529,6 +531,7 @@ export function ensureFloatPanel() {
     });
     $island.on('click', '[data-act="letters"]', (e) => { e.stopPropagation(); openLettersPanel(); });
     $island.on('click', '[data-act="articles"]', (e) => { e.stopPropagation(); openArticlesPanel(); });
+    $island.on('click', '[data-act="review"]', (e) => { e.stopPropagation(); openReviewPanel(); });
     $island.on('click', '[data-act="personas"]', (e) => { e.stopPropagation(); openPersonaPanel(); });
     $island.on('click', '[data-act="template"]', (e) => { e.stopPropagation(); openTemplateSettings(); });
     $island.on('click', '[data-act="notyet"]', (e) => { e.stopPropagation(); openNotYetDialog(); });
@@ -539,6 +542,7 @@ export function ensureFloatPanel() {
     $(document).on('click.hsimIsland', (e) => {
       if ($island.is(e.target) || $island.has(e.target).length) return;
       if ($info.is(e.target) || $info.has(e.target).length) return;
+      if (!e.target.isConnected) return; // 点的按钮已被新页面换掉, 不是点在外面
       if ($(e.target).closest('.popup, #toast-container').length) return;
       if ($info.hasClass('visible') && $info.find('[data-keep-open]').length) return; // 正在写信或改人物, 点外面不收起, 免得丢字
       collapseAll();
@@ -555,11 +559,11 @@ export function ensureFloatPanel() {
 
 /**
  * 根据主按钮当前离屏幕顶部还剩多少空间, 决定卫星按钮组是向上展开(默认)还是向下展开。
- * 8 个卫星按钮 + 间距大致需要 ~435px 竖直空间, 不够就切换成向下展开(加 sats-below 类)。
+ * 9 个卫星按钮 + 间距大致需要 ~490px 竖直空间, 不够就切换成向下展开(加 sats-below 类)。
  */
 export function updateSatsDirection($island) {
   const rect = $island[0].getBoundingClientRect();
-  const neededHeight = 435;
+  const neededHeight = 490;
   if (rect.top < neededHeight) {
     $island.addClass('sats-below');
   } else {

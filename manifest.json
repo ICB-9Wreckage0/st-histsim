@@ -6,7 +6,7 @@
     "js": "index.js",
     "css": "",
     "author": "ICB-9Wreckage0",
-    "version": "4.2.1",
+    "version": "4.3.0",
     "homePage": "https://github.com/ICB-9Wreckage0/st-histsim",
     "auto_update": false,
     "generate_interceptor": "histsimInterceptor"
