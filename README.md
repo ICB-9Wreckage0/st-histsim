@@ -53,7 +53,7 @@ https://github.com/ICB-9Wreckage0/st-histsim
 
 **史实包**：`app`（`histsim`）、`type`（`facts`）、`version`（`1`）、`updated`、`facts`。每条事实七栏：`who`、`from`、`to`、`place`、`event`、`level`（`certain` `likely` `disputed` `unknown`）、`sources`（每个有 `title`、`url`）。日期一律 `YYYY-MM-DD`。没有出处只能写 `unknown`，`place` 写“未找到”。
 
-**审稿结果**：`app`、`type`（`review`）、`version`、`status`（`completed` `partial` `failed`）、`target`、`issues`、`checks`、`limits`。没有证据的意见只能写 `pending`；说史实有错必须有网页出处；有一项没查完就不能写 `completed`。
+**审稿结果**：`app`、`type`（`review`）、`version`、`status`（`completed` `partial` `failed`）、`target`、`issues`、`checks`、`limits`。现在是第 `2` 版，第 `1` 版也能读。每条意见的 `patches` 列出要改的每一处（`floor`、`original`、`replacement`），`replacement` 替换整句 `original`。没有证据的意见只能写 `pending`；说史实有错必须有网页出处；有一项没查完就不能写 `completed`。
 
 ## 数据存在哪
 

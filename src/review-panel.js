@@ -1,5 +1,5 @@
 // 审稿结果和史实包: 只读文件夹里格式固定的 JSON, 检查合格才显示。都不发给 AI, 也不改正文。
-import { CATEGORY, CHECK, EVIDENCE, hasQuote, LEVELS, parseFormat, SEVERITY } from './formats.js';
+import { CATEGORY, CHECK, countQuote, EVIDENCE, hasQuote, LEVELS, parseFormat, SEVERITY } from './formats.js';
 import { bindFolderBar, findDirFiles, findFile, keepCopy, readText, storedCopy } from './library.js';
 import { closeSidePanel, showSidePanel } from './panel.js';
 import { getData, saveData } from './storage.js';
@@ -32,7 +32,7 @@ function verdict(r) {
   const n = counts(r.issues), rest = r.status === 'partial' ? '有几项没查完' : '';
   return [n || (rest ? '查过的部分没发现错误' : '没发现错误'), rest].filter(Boolean).join(' · ');
 }
-const hideKey = (file, x) => `${file}|${x.title}|${x.original}`;
+const hideKey = (file, x) => `${file}|${x.title}|${x.patches[0].original}`;
 
 async function loadReviews(ask) {
   const files = await findDirFiles(REVIEW_DIR, ask);
@@ -83,6 +83,11 @@ const quoteMark = (floor, quote) => ({
   no: '<span class="hsim-q-no" style="color:#d97706;">这一楼里没有这句话，可能引错了，或者已经改过</span>',
   none: '<span class="hsim-q-none" style="color:#d97706;">这个聊天没有这一楼</span>',
 })[inFloor(floor, quote)];
+/** 同一句话在一楼里出现几次, 改的时候别改错地方 */
+function repeatNote(floor, quote) {
+  const m = (ctx().chat || [])[floor], n = m ? countQuote(extractStoryText(m.mes), quote) : 0;
+  return n > 1 ? `<br><span class="hsim-q-many" style="color:#d97706;">这句话在这一楼出现了 ${n} 次，改的时候看准是哪一处</span>` : '';
+}
 const jumpBtn = (n) => `<button type="button" class="hsim-btn hsim-jump" data-floor="${n}" style="${small} padding:1px 9px; ${ghost}">第 ${n} 楼</button>`;
 
 async function openReview(r) {
@@ -91,19 +96,21 @@ async function openReview(r) {
     const from = e.type === 'chat' ? jumpBtn(e.floor) : e.type === 'web' ? linkTo(e.where, e.where) : escapeHtml(e.where || EVIDENCE[e.type]);
     return `<li style="margin-bottom:5px;">${from} “${escapeHtml(e.quote)}”${e.type === 'chat' ? `<br>${quoteMark(e.floor, e.quote)}` : ''}</li>`;
   };
+  const patch = (p, n, all) => `<div class="hsim-patch" data-n="${n}" style="margin-top:6px; padding-left:8px; border-left:2px solid rgba(var(--hsim-accent-rgb),0.4);">
+        <div>原文${all > 1 ? ` ${n + 1}` : ''}：“${escapeHtml(p.original)}”</div>
+        ${p.floor === null ? '' : `<div style="font-size:0.9em;">${p.floor === j.target.floor ? '' : jumpBtn(p.floor) + ' '}${quoteMark(p.floor, p.original)}${repeatNote(p.floor, p.original)}</div>`}
+        ${p.replacement === null ? '' : `<div>改成：${p.replacement ? `“${escapeHtml(p.replacement)}”` : '删掉'}</div>${p.replacement ? `<button type="button" class="hsim-btn hsim-copy" style="${small} margin-top:4px; ${ghost}">复制改法</button>` : ''}`}
+      </div>`;
   const order = Object.keys(SEVERITY);
   const items = j.issues.map((x, i) => ({ x, i, off: hidden.includes(hideKey(r.name, x)) })).sort((a, b) => a.off - b.off || order.indexOf(a.x.severity) - order.indexOf(b.x.severity) || a.i - b.i);
   const one = ({ x, i, off }) => `<details class="hsim-issue" data-i="${i}" ${off ? '' : 'open'} style="${card} ${off ? 'opacity:0.55;' : ''}">
       <summary style="cursor:pointer;"><b>${escapeHtml(x.title)}</b> <span style="font-size:0.8em; color:${COLOR[x.severity]};">${SEVERITY[x.severity]}</span> <span style="${dim}">${CATEGORY[x.category]}${off ? ' · 已忽略' : ''}</span></summary>
       <div style="font-size:0.88em; line-height:1.6; margin-top:6px;">
-        <div>原文：“${escapeHtml(x.original)}”</div>
-        ${j.target.floor === null ? '' : `<div style="font-size:0.9em;">${quoteMark(j.target.floor, x.original)}</div>`}
-        <div style="margin-top:4px;">问题：${escapeHtml(x.reason)}</div>
-        ${x.replacement ? `<div style="margin-top:4px;">改法：${escapeHtml(x.replacement)}</div>` : ''}
+        <div>问题：${escapeHtml(x.reason)}</div>
+        ${x.patches.map((p, n) => patch(p, n, x.patches.length)).join('')}
         ${x.evidence.length ? `<div style="margin-top:4px;">依据：</div><ul style="margin:2px 0 0; padding-left:18px;">${x.evidence.map(evidence).join('')}</ul>` : ''}
         ${x.affected.length ? `<div style="margin-top:4px;">改了会牵连：${x.affected.map(jumpBtn).join(' ')}</div>` : ''}
         <div style="display:flex; gap:8px; margin-top:8px;">
-          ${x.replacement ? `<button type="button" class="hsim-btn hsim-copy" style="${small}">复制改法</button>` : ''}
           <button type="button" class="hsim-btn hsim-hide" style="${small} ${ghost}">${off ? '恢复' : '忽略'}</button></div>
       </div></details>`;
   const $info = showSidePanel(`<div class="hsim-panel hsim-scroll" style="max-height:60vh;">
@@ -119,7 +126,7 @@ async function openReview(r) {
   const issueOf = (e) => j.issues[Number($(e.currentTarget).closest('.hsim-issue').attr('data-i'))];
   on('.hsim-rv-back', () => openReviewPanel());
   on('.hsim-jump', (e) => jumpTo(Number($(e.currentTarget).attr('data-floor'))));
-  on('.hsim-copy', async (e) => { await copy(issueOf(e).replacement); toastr.success('改法已复制'); });
+  on('.hsim-copy', async (e) => { await copy(issueOf(e).patches[Number($(e.currentTarget).closest('.hsim-patch').attr('data-n'))].replacement); toastr.success('改法已复制'); });
   on('.hsim-hide', async (e) => {
     const k = hideKey(r.name, issueOf(e)), d = await getData(), had = (d.reviewHidden || []).includes(k);
     d.reviewHidden = had ? d.reviewHidden.filter(x => x !== k) : [...(d.reviewHidden || []), k];

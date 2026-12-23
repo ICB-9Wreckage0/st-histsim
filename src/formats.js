@@ -1,6 +1,6 @@
 // 两种固定格式: 史实包、审稿结果。纯函数, 不碰酒馆; 同一份代码也用来在存文件前检查。
-// 改了栏目就要升 FORMAT_VERSION, 并保证旧版本还能读。
-export const FORMAT_VERSION = 1;
+// 改了栏目就要升版本号, 并在 upgrade 里保证旧版本还能读。
+export const FORMAT_VERSION = { facts: 1, review: 2 };
 
 export const LEVELS = { certain: '确定', likely: '较可信', disputed: '说法不一', unknown: '未找到' };
 export const SEVERITY = { confirmed: '确定错', likely: '很可能错', pending: '待确认' };
@@ -75,11 +75,19 @@ function review(j, err) {
   if (!Array.isArray(j.issues)) { err.push('issues 应该是一列，没有错误就写 []'); return; }
   j.issues.forEach((x, i) => {
     const at = `第 ${i + 1} 条意见`;
-    if (!fields(x, ['severity', 'category', 'title', 'original', 'reason', 'evidence', 'replacement', 'affected'], at, err)) return;
+    if (!fields(x, ['severity', 'category', 'title', 'reason', 'evidence', 'patches', 'affected'], at, err)) return;
     oneOf(x.severity, SEVERITY, `${at} severity`, err);
     oneOf(x.category, CATEGORY, `${at} category`, err);
-    for (const k of ['title', 'original', 'reason']) if (!full(x[k])) err.push(`${at} ${k} 不能空`);
-    if (x.replacement !== null && !str(x.replacement)) err.push(`${at} replacement 应该是文字，没有改法就写 null`);
+    for (const k of ['title', 'reason']) if (!full(x[k])) err.push(`${at} ${k} 不能空`);
+    if (!Array.isArray(x.patches) || !x.patches.length) err.push(`${at} patches 至少要有一处原文`);
+    else x.patches.forEach((p, n) => {
+      const a = `${at} 的第 ${n + 1} 处`;
+      if (!fields(p, ['floor', 'original', 'replacement'], a, err)) return;
+      if (p.floor !== null && !floorNo(p.floor)) err.push(`${a} floor 应该是楼层号，不在楼层里就写 null`);
+      if (!full(p.original)) err.push(`${a} original 不能空`);
+      if (p.replacement !== null && !str(p.replacement)) err.push(`${a} replacement 应该是文字，没有改法就写 null`);
+      if (full(p.original) && p.replacement === p.original) err.push(`${a} 改前改后一样`);
+    });
     if (!Array.isArray(x.affected) || x.affected.some(n => !floorNo(n))) err.push(`${at} affected 应该是一列楼层号`);
     if (!Array.isArray(x.evidence)) { err.push(`${at} evidence 应该是一列`); return; }
     x.evidence.forEach((e, n) => {
@@ -98,12 +106,23 @@ function review(j, err) {
   });
 }
 
+/** 旧版本换成现在的写法。认不出来的原样返回, 交给检查去报错 */
+export function upgrade(j) {
+  if (!isObj(j) || j.type !== 'review' || j.version !== 1 || !Array.isArray(j.issues)) return j;
+  const floor = isObj(j.target) ? j.target.floor ?? null : null;
+  return Object.assign({}, j, { version: 2, issues: j.issues.map(x => {
+    if (!isObj(x)) return x;
+    const { original, replacement, ...rest } = x;
+    return Object.assign(rest, { patches: [{ floor, original, replacement }] });
+  }) });
+}
 /** 检查一份内容。返回问题列表, 空的就是合格 */
 export function checkFormat(j, want) {
   if (!isObj(j) || j.app !== 'histsim') return ['不是历史模拟器的文件（app 应该是 histsim）'];
   if (want && j.type !== want) return [`类型不对：要 ${want}，现在是 ${JSON.stringify(j.type)}`];
   if (!['facts', 'review'].includes(j.type)) return [`不认识的类型 ${JSON.stringify(j.type)}`];
-  if (j.version !== FORMAT_VERSION) return [`格式版本是 ${JSON.stringify(j.version)}，这里只认 ${FORMAT_VERSION}${j.version > FORMAT_VERSION ? '，请更新插件' : ''}`];
+  const now = FORMAT_VERSION[j.type];
+  if (j.version !== now) return [`格式版本是 ${JSON.stringify(j.version)}，这里只认 ${now}${j.version > now ? '，请更新插件' : ''}`];
   const err = [];
   (j.type === 'facts' ? facts : review)(j, err);
   return err;
@@ -112,10 +131,15 @@ export function checkFormat(j, want) {
 export function parseFormat(text, want) {
   const t = String(text).replace(/^\uFEFF/, '').trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/, '$1');
   let json;
-  try { json = JSON.parse(t); } catch (e) { return { json: null, errors: ['不是有效的 JSON，可能没写完'] }; }
+  try { json = upgrade(JSON.parse(t)); } catch (e) { return { json: null, errors: ['不是有效的 JSON，可能没写完'] }; }
   return { json, errors: checkFormat(json, want) };
 }
 const flat = (s) => String(s || '').replace(/[\s*_]+/g, '').replace(/[“”„«»「」『』"]/g, '"').replace(/[‘’']/g, "'");
+/** 这句话在原文里出现几次 */
+export function countQuote(text, quote) {
+  const t = flat(text), q = flat(quote);
+  return q ? t.split(q).length - 1 : 0;
+}
 /** 引的那句话在不在原文里。省略号隔开的几段都要找得到 */
 export function hasQuote(text, quote) {
   const t = flat(text), parts = String(quote || '').split(/……|…|\.{3,}/).map(flat).filter(Boolean);
