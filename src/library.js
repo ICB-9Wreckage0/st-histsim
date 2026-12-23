@@ -155,22 +155,26 @@ export async function findFile(name) {
 }
 
 /* ---------- 书信页、文章页共用的文件夹栏 ---------- */
+const tag = 'display:inline-block; width:auto; margin:0; padding:3px 11px; border-radius:12px; font-size:0.8em; font-weight:400; line-height:1.5; cursor:pointer; ' + ghost;
+const fileInput = '<input type="file" id="hsim_fd_files" webkitdirectory multiple style="display:none;">';
+/** 平时只是左上角一个写着文件夹名的小标签, 点开才能换 */
 export function folderBar(f) {
-  if (!f.files) {
-    const why = f.waiting ? `需要你允许浏览器继续读取「${escapeHtml(f.waiting)}」。`
-      : f.lost ? `「${escapeHtml(f.lost)}」读不出来，可能改了名或移走了。`
-        : `选你放${f.kind === 'letters' ? '书信' : '文章'}的文件夹。也可以选它的上一层，书信、文章都在里面的话，两页就都能读到。`;
-    return `<div style="font-size:0.85em; margin-bottom:10px;">${why}文件留在原处，不会复制进酒馆，也不会发给 AI。${canPick() || f.waiting ? '' : '<br><br>你现在的浏览器记不住文件夹，每次刷新酒馆后要重选。用 Chrome 或 Edge 打开 127.0.0.1 就只需要选一次。'}</div>
-      ${f.waiting ? '<button type="button" id="hsim_fd_allow" class="hsim-btn">继续读取</button>' : ''}
-      <button type="button" id="hsim_fd_pick" class="hsim-btn" style="${f.waiting ? ghost : ''}">📁 选文件夹</button>
-      <input type="file" id="hsim_fd_files" webkitdirectory multiple style="display:none;">`;
+  const what = f.kind === 'letters' ? '书信' : '文章';
+  if (f.waiting) {
+    return `<div class="hsim-fd" style="margin:-8px 0 10px;"><button type="button" id="hsim_fd_allow" class="hsim-btn" style="${tag}">📁 ${escapeHtml(f.waiting)} · 点一下继续读取</button> <button type="button" id="hsim_fd_pick" class="hsim-btn" style="${tag}">换</button>${fileInput}</div>`;
   }
-  return `<div style="display:flex; gap:6px; align-items:center; margin-bottom:10px; font-size:0.82em;">
-      <span style="opacity:0.75; flex:none;">📁 ${escapeHtml(f.root)} /</span>
-      <select id="hsim_fd_dir" class="hsim-select" aria-label="读哪个子文件夹" style="flex:1; min-width:0; padding:4px 10px;">${['', ...f.dirs].map(d => `<option value="${attr(d)}" ${d === f.dir ? 'selected' : ''}>${escapeHtml(d || '（就读这一层）')}</option>`).join('')}</select>
-      <button type="button" id="hsim_fd_pick" class="hsim-btn" style="width:auto; margin:0; padding:4px 12px; font-size:1em; ${ghost}">换</button>
-      <input type="file" id="hsim_fd_files" webkitdirectory multiple style="display:none;">
-    </div>`;
+  if (!f.files) {
+    const why = f.lost ? `「${escapeHtml(f.lost)}」读不出来，可能改了名或移走了。请重新选。` : `选你放${what}的文件夹，或者它的上一层。`;
+    return `<div class="hsim-fd" style="margin:-8px 0 10px;"><button type="button" id="hsim_fd_pick" class="hsim-btn" style="${tag}">📁 选文件夹</button>
+      <div style="font-size:0.8em; opacity:0.7; margin-top:6px;">${why}只在原处读，不复制，不发给 AI。${canPick() ? '' : '这个浏览器记不住文件夹，刷新后要重选；用 Chrome 或 Edge 打开 127.0.0.1 就不用。'}</div>${fileInput}</div>`;
+  }
+  return `<details class="hsim-fd" style="margin:-8px 0 10px;">
+      <summary title="点开可以换文件夹" style="${tag} list-style:none; max-width:100%; box-sizing:border-box; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">📁 ${escapeHtml(f.dir || f.root)}</summary>
+      <div style="display:flex; gap:6px; align-items:center; margin-top:8px; font-size:0.82em;">
+        ${f.dirs.length ? `<select id="hsim_fd_dir" class="hsim-select" aria-label="读哪个子文件夹" style="flex:1; min-width:0; padding:4px 10px;">${['', ...f.dirs].map(d => `<option value="${attr(d)}" ${d === f.dir ? 'selected' : ''}>${escapeHtml(d || `${f.root}（这一层）`)}</option>`).join('')}</select>` : ''}
+        <button type="button" id="hsim_fd_pick" class="hsim-btn" style="width:auto; flex:none; margin:0; padding:4px 12px; font-size:1em; ${ghost}">换文件夹</button>
+      </div>${fileInput}
+    </details>`;
 }
 export function bindFolderBar($info, kind, reopen) {
   $info.off('.hsimFolder'); // 三个页面共用这几个按钮, 只留当前这一页的
