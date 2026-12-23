@@ -116,6 +116,8 @@ export function collectProposals(data, changes, personas, floors) {
     let who = String(c.who || '').trim();
     if (!p || !who || findPersona(personas, who)) continue;
     for (const [m, al] of Object.entries(data.aliases || {})) if (m === who || (al || []).includes(who)) { who = m; break; }
+    // 名单里可能写成"某某（某报秘书）"来区分同姓的人
+    who = Object.keys(data.know || {}).find(k => { const b = k.replace(/[（(].*[）)]$/, ''); return b === who || b.endsWith('·' + who); }) || who;
     if (norm(who) === norm(ownerOf(p)) || norm(who) === norm(ctx().name1)) continue;
     const cur = data.know && data.know[who] && data.know[who][p.id];
     if (cur && LEVELS.indexOf(cur.level) >= LEVELS.indexOf(c.level)) continue;
@@ -175,6 +177,7 @@ export function importPersonas(json, personas, data) {
   }
   for (const k of (Array.isArray(json.know) ? json.know : [])) {
     const p = findPersona(list, k.persona), who = String(k.who || '').trim();
+    if (p && k.was) setKnowledge(data, String(k.was), p.id, null); // 同一个人换了更准确的写法
     if (!p || !who || !LEVELS.includes(k.level) || (data.know && data.know[who] && data.know[who][p.id])) continue;
     setKnowledge(data, who, p.id, { level: k.level, date: normalizeDateText(k.date), source: String(k.source || '') });
     known++;

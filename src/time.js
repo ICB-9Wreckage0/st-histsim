@@ -142,6 +142,9 @@ export function bucketTimeline(f, currentDate) {
   };
 }
 
+// 柏宝书的时间有时已经变成网页样式存进楼层: <div class="bbs-time bbs-end">1889/8/27 12:45</div>
+const BBS_HTML = /<(\w+)[^>]*class\s*=\s*["'][^"']*\bbbs-(?:start|end)\b[^"']*["'][^>]*>([\s\S]*?)<\/\1>/gi;
+
 /**
  * 只留下楼层里真正发生的剧情正文。预设附带的思考、修改意见、选项、伏笔、状态栏、注释都不是剧情,
  * 其中的"下一步选项"更是还没发生的事, 不能送给 AI 当事实。
@@ -149,7 +152,9 @@ export function bucketTimeline(f, currentDate) {
 export function extractStoryText(message) {
   let t = String(message || '')
     .replace(/<(think|thinking|cot|analysis)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<!--[\s\S]*?-->/g, '');
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(BBS_HTML, '');
   const contents = [...t.matchAll(/<content\b[^>]*>([\s\S]*?)<\/content>/gi)].map(m => m[1]).filter(x => x.trim());
   if (contents.length) t = contents.join('\n');
   else {
@@ -160,6 +165,7 @@ export function extractStoryText(message) {
     .replace(/<(pre|sys_status|seeds|branches|disclaimer|finish|details|角色状态|status|options|bbs_items|bbs_vars)(?=[\s>])[^>]*>[\s\S]*?<\/\1>/gi, '')
     .replace(/<bbs_(start|end)\b[^>]*>[\s\S]*?<\/bbs_\1>/gi, '')
     .replace(/<\/?content\b[^>]*>/gi, '')
+    .replace(/^\s*\.bbs-time\{[^\n]*\}(?=\s*\d|\s*$)/gm, '') // 样式标签丢了、只剩代码的情况
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -180,6 +186,8 @@ export function findFloorTimes(message) {
     const raw = all.length ? all[all.length - 1][1].trim() : '';
     if (raw && parseDateRange(raw)) return [{ date: normalizeDateText(raw), time: clock(raw), source: 'bbs', raw }];
   }
+  const html = [...text.matchAll(BBS_HTML)].map(m => m[2].replace(/<[^>]*>/g, '').trim()).filter(x => parseDateRange(x));
+  if (html.length) { const raw = html[html.length - 1]; return [{ date: normalizeDateText(raw), time: clock(raw), source: 'bbs', raw }]; }
   const out = [];
   for (const line of extractStoryText(text).split('\n')) {
     const m = line.match(/^[\s#*_]*[【\[〔]\s*([^】\]〕]{6,60})[】\]〕][\s*_]*$/);
@@ -190,6 +198,9 @@ export function findFloorTimes(message) {
     const r = parseDateRange(raw);
     if (r && r.min === r.max) out.push({ date: r.min, time: clock(raw), source: 'header', raw });
   }
+  // 标签丢了、只剩时间本身: 必须整行就是"年/月/日 时:分", 正文里这样的行不会是书信或报头日期
+  const bare = extractStoryText(text).split('\n').map(x => x.trim()).filter(x => /^\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}$/.test(x));
+  if (bare.length) { const raw = bare[bare.length - 1]; out.push({ date: normalizeDateText(raw), time: clock(raw), source: 'header', raw }); }
   return out;
 }
 
