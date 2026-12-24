@@ -64,9 +64,31 @@ export function presentInFloors(floors) {
   const lists = floors.map(m => parsePresent(m.message));
   return lists.length && lists.every(Boolean) ? [...new Set(lists.flat())] : null;
 }
-/** AI 交回来的人物里, 去掉这几楼都不在场的 */
-export function keepPresent(figures, floors) {
+/** 在场名单里去掉你自己和你的马甲, 剩下的才是要记的人 */
+export function castOf(names, personas = []) {
+  const me = [String(ctx().name1 || ''), ...personas.flatMap(p => [p.owner, p.name, ...(p.aliases || [])])].filter(Boolean);
+  return names.filter(n => !/^[我你]$/.test(n) && !me.some(x => sameName(n, x)));
+}
+/** 在场、但还没有任何记录的人 */
+export function missingFigures(data, names, personas) {
+  return castOf(names, personas).filter(n => !presentFigures(data, [n]).length);
+}
+
+/** AI 交回来的人物里, 去掉这几楼都不在场的。名字写法对不上名单的, 换成已有记录或名单上的写法 */
+export function keepPresent(figures, floors, data = {}) {
   const present = presentInFloors(floors);
   if (!present) return figures;
-  return figures.filter(f => f && [f.name, ...(Array.isArray(f.aliases) ? f.aliases : [])].some(n => present.some(p => sameName(n, p))));
+  // "外文名（中文名）"这种写法, 括号里外都试一遍
+  const forms = (x) => [...new Set([String(x || ''), ...String(x || '').split(/[（()）]/)].map(y => y.trim()).filter(Boolean))];
+  const out = [];
+  for (const f of figures) {
+    if (!f || !f.name) continue;
+    const al = Array.isArray(f.aliases) ? f.aliases : [];
+    if (present.some(p => sameName(f.name, p))) { out.push(f); continue; }
+    const p = present.find(x => [f.name, ...al].flatMap(forms).some(n => sameName(n, x)));
+    if (!p) continue;
+    const name = presentFigures(data, [p])[0] || p;
+    out.push(Object.assign({}, f, { name, aliases: [...new Set([...al, ...forms(f.name)])].filter(n => !/[（()）]/.test(n) && n !== name) }));
+  }
+  return out;
 }

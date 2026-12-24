@@ -4,7 +4,7 @@ import { BASE_FIELD_KEYS, CHANGE_TYPE_LABEL, STAGES, STAGE_LABEL, TEMPLATE_FIELD
 import { refreshInjection } from './inject.js';
 import { sanitizeJsonString } from './json.js';
 import { renderFloatPanel } from './panel.js';
-import { parsePresent, presentFigures, presentInFloors } from './scene.js';
+import { castOf, parsePresent, presentFigures, presentInFloors } from './scene.js';
 import { getData, getSettings, saveData } from './storage.js';
 import { bucketTimeline, extractStoryText } from './time.js';
 
@@ -110,6 +110,7 @@ export function buildStatePrompt(windowFloors, data, s, personas = []) {
   // 塞进"已知名单"和"已有记录"里——没提到的人物完全不占这次请求的 token,
   // 玩得越久、记录的人物越多, 省下的比例越明显。
   const present = presentInFloors(windowFloors);
+  const mustHave = present ? castOf(present, personas) : [];
   const allNames = present ? presentFigures(data, present) : Object.keys(data.figures);
   const relevantNames = present ? allNames : allNames.filter(name => {
     const al = data.aliases[name] || [];
@@ -128,11 +129,13 @@ export function buildStatePrompt(windowFloors, data, s, personas = []) {
   const customFields = Array.isArray(s.customFields) ? s.customFields : [];
 
   const sys = [
-    '你是一个"历史人物创作状态"记录员。阅读给定剧情片段，为其中出现的、身份是音乐家/画家/作家/诗人/剧作家/其他文艺创作者的角色，提取其"截至当前剧情时间点"的状态快照。',
+    '你是一个"历史人物创作状态"记录员。阅读给定剧情片段，为其中出现的角色(以音乐家/画家/作家/诗人/剧作家/其他文艺创作者为主)，提取其"截至当前剧情时间点"的状态快照。',
     '此外, 如果片段中出现了明确、具体的当前故事时间(包括"三天后"这种能结合"已知当前故事时间"推出来的)，输出到 current_date，格式统一为 YYYY-MM-DD，只知道月份就写 YYYY-MM；取片段结尾时的时间。回忆、预告、信件落款里提到的其它日期不算当前时间；剧情中出现的小说、剧本、诗文、报刊文章、画作等作品内部写到的时间更不算。如果片段里没有明确给出，就留空，不要自己推测或编造。',
     '严格要求:',
     '- 片段里如果夹有作品正文(小说、剧本、诗文、文章、书信原文等)，作品内部的人物、事件和时间都不是剧情：不要为作品里的角色建记录，也不要把作品情节写成某人的经历。只记录"谁写了/读了/谈到这部作品"这类真正发生在剧情里的事。',
-    '- 只记录明确具有创作者身份、且在片段中有实际戏份的角色，普通角色、纯路人不记录。',
+    ...(present && mustHave.length
+      ? [`- 这几个人在场，每人都要给一条，一个也不能漏: ${mustHave.join('、')}。name 照这里的写法抄。不是创作者的(编辑、画商、管家等) type 填 Other，stage 留空，只填片段里看得出来的栏目。名单以外的人不记录。`]
+      : ['- 只记录明确具有创作者身份、且在片段中有实际戏份的角色，普通角色、纯路人不记录。']),
     '- 只记录在场的人：和主角在同一场景里亲自出现的。只被提到、写信来、被转述或回忆、身在别处的人，不要建记录，也不要更新。片段开头标了"在场"名单的，以名单为准。',
     '- stage 只能是以下之一: Idea(构思中) / Sketching(草图或大纲) / Drafting(初稿中) / Revising(修改中) / Finalizing(定稿中) / Completed(已完成未发表) / Published(已发表首演展出)。没有足够信息判断时，保留角色已有的旧阶段，不要瞎猜跳跃。',
     ...[...BASE_FIELD_KEYS, ...TEMPLATE_FIELD_OPTIONS.map(f => f.key)].map(k => `- ${k} 字段: ${getFieldPrompt(k, s)}`),
@@ -192,10 +195,10 @@ export function mergeFigures(data, figures, windowFloors, s) {
     next.not_yet_locked = !!prev.not_yet_locked;
     // v3.0 留下的人物没有快照: 从这次更新开始记
     next.history = (Array.isArray(prev.history) ? prev.history.slice() : []);
-    if (existed) next.history.push({ floor: prev.updated_at_floor ?? -1, state: snapshotState(prev) });
+    if (existed && prev.updated_at_floor !== topFloor) next.history.push({ floor: prev.updated_at_floor ?? -1, state: snapshotState(prev) });
     if (next.history.length > MAX_STATE_HISTORY) { next.history = next.history.slice(-MAX_STATE_HISTORY); next.history_truncated = true; }
     if (f.change_note) {
-      next.timeline = [...next.timeline, { floor: topFloor, note: f.change_note }].slice(-s.maxTimelineLen);
+      next.timeline = [...next.timeline.filter(t => t.floor !== topFloor), { floor: topFloor, note: f.change_note }].slice(-s.maxTimelineLen);
     }
     // 自定义字段是动态的(用户自己加的), 没法写死在上面的对象字面量里, 这里单独循环合并
     for (const cf of (Array.isArray(s.customFields) ? s.customFields : [])) {
@@ -301,6 +304,7 @@ export async function rollbackFrom(floor) {
     if (rollbackFigure(f, floor) === 'delete') delete data.figures[name];
   }
   rollbackKnowledge(data, floor);
+  for (const [n, at] of Object.entries(data.tried || {})) if (at >= floor) delete data.tried[n];
   if ((data.lastFloor ?? -1) >= floor) {
     const runs = Array.isArray(data.runs) ? data.runs : [];
     const undone = runs.filter(r => r.top >= floor);

@@ -36,7 +36,7 @@ export async function openSettings() {
         <label class="hsim-switch"><input type="checkbox" id="hsim_enabled" ${s.enabled ? 'checked' : ''}><span class="hsim-slider"></span></label>
       </div>
       <div class="hsim-row">
-        <label for="hsim_interval">触发间隔(每 N 个 AI 楼层)</label>
+        <label for="hsim_interval">每几楼自动更新一次(填 1 就是每楼都更新)</label>
         <input type="text" inputmode="numeric" pattern="[0-9]*" id="hsim_interval" class="hsim-input hsim-input-num" value="${s.interval}">
       </div>
       <div class="hsim-row">
@@ -216,6 +216,7 @@ export async function openSettings() {
       autoTimeline: $info.find('#hsim_autotl').prop('checked'),
       maxInject: parseInt($info.find('#hsim_maxinject').val(), 10) || DEFAULT_SETTINGS.maxInject,
       interval: parseInt($info.find('#hsim_interval').val(), 10) || DEFAULT_SETTINGS.interval,
+      intervalSet: true,
       maxWindowFloors: parseInt($info.find('#hsim_window').val(), 10) || DEFAULT_SETTINGS.maxWindowFloors,
       maxTimelineLen: parseInt($info.find('#hsim_tl').val(), 10) || DEFAULT_SETTINGS.maxTimelineLen,
       // temperature 不再在设置面板里暴露给用户改, 内部一直用 DEFAULT_SETTINGS.temperature 这个固定值

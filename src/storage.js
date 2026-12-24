@@ -14,7 +14,9 @@ export async function getSettings() {
     ext[APP] = old ? clone(old) : {};
     ctx().saveSettingsDebounced();
   }
-  return Object.assign({}, clone(DEFAULT_SETTINGS), clone(ext[APP]));
+  const s = Object.assign({}, clone(DEFAULT_SETTINGS), clone(ext[APP]));
+  if (s.interval === 5 && !s.intervalSet) s.interval = DEFAULT_SETTINGS.interval; // 4.5.0 以前默认 5 楼, 看起来像没在更新
+  return s;
 }
 export async function saveSettings(patch) {
   const ext = ctx().extensionSettings;
@@ -28,6 +30,7 @@ export function emptyData() {
     currentDate: '', // 当前故事时间
     currentTime: '', dateFloor: -1, dateSource: '', dateSkipped: '', // 时刻/来自哪一楼/来源/被判为作品内日期而忽略的文字
     know: {}, knowPending: [], knowRejected: [], // 谁识破了哪个马甲 / 等你确认的 / 你否掉的
+    tried: {}, // 在场名单上已经读过的人 {名字: 楼层}, 免得没有记录的人每楼都触发更新
     runs: [], // 最近几次自动更新的记录 {top, prevLast, prevDate, date}, 重刷时据此退回进度和日期
   };
 }

@@ -5,11 +5,12 @@ import { openArticlesPanel } from './articles.js';
 import { openReviewPanel } from './review-panel.js';
 import { openLettersPanel } from './letters.js';
 import { openPersonaPanel } from './personas-panel.js';
-import { runUpdate } from './main.js';
+import { busy, lastError, runUpdate } from './main.js';
 import { openSettings } from './settings-panel.js';
 import { cardKey, ownerOf } from './personas.js';
-import { currentScene, presentFigures, sameName } from './scene.js';
+import { currentScene, missingFigures, presentFigures, sameName } from './scene.js';
 import { getData, getSettings, saveData } from './storage.js';
+import { ctx } from './tavern.js';
 import { HSIM_STYLES } from './styles.js';
 import { openTemplateSettings } from './template-panel.js';
 import { bucketTimeline } from './time.js';
@@ -230,15 +231,29 @@ body.hsim-theme-light .hsim-island-icon {
 
 let awayOpen = false; // 「不在场」那一栏是不是展开着
 
+/** 自动更新开没开、读到哪、还差几楼。没更新时一眼能看出原因 */
+function updateLineHtml(data, s) {
+  const last = data.lastFloor ?? -1;
+  const waiting = (ctx().chat || []).filter((m, i) => i > last && m && !m.is_user && !m.is_system && !(m.extra && (m.extra.bbs_omit || m.extra.type === 'narrator'))).length;
+  const read = last >= 0 ? `已读到第 ${last} 楼` : '还没读过剧情';
+  const state = busy ? '正在更新…'
+    : !s.enabled ? '<span style="color:#fbbf24;">自动更新关着，在 ⚙️ 里打开总开关</span>'
+      : `${read}，再写 ${Math.max(1, s.interval - waiting)} 楼自动更新`;
+  return `<div class="hsim-upd" style="font-size:0.78em; opacity:0.8; margin-top:4px;">${state}</div>`
+    + (lastError && !busy ? `<div style="font-size:0.78em; color:#f87171; margin-top:2px;">上次更新失败：${escapeHtml(lastError.slice(0, 160))}</div>` : '');
+}
+
 export function buildFloatBodyHtml(data, s) {
   const names = Object.keys(data.figures || {});
-  if (!names.length) return `<div class="hsim-island-empty">还没有记录任何创作者状态<br>写几轮剧情或点▶️"立即更新"</div>`;
+  if (!names.length) return `<div class="hsim-island-empty">还没有记录任何人的状态<br>写几轮剧情或点▶️"立即更新"${updateLineHtml(data, s)}</div>`;
   const presets = getTemplatePresets(s);
   const scene = currentScene();
   const here = scene.known ? presentFigures(data, scene.names) : names;
   const away = names.filter(n => !here.includes(n));
   const me = [ownerOf({}), ...((s.personas || {})[cardKey()] || []).map(ownerOf)]; // 你自己不用列
   const others = scene.names.filter(n => !/^[我你]$/.test(n) && !me.some(x => sameName(n, x)));
+
+  const missing = scene.known ? missingFigures(data, scene.names, (s.personas || {})[cardKey()] || []) : [];
 
   const anchorHtml = `
     <div class="hsim-anchor">
@@ -247,6 +262,8 @@ export function buildFloatBodyHtml(data, s) {
       ${data.currentDate ? `<div style="font-size:0.78em; opacity:0.65; margin-top:2px;">${({ bbs: `自动读取自第 ${data.dateFloor} 楼(柏宝书时间标签)`, header: `自动读取自第 ${data.dateFloor} 楼(时间栏)`, ai: 'AI 从剧情推断, 楼层里没有时间标记' })[data.dateSource] || '手动设定'}</div>` : ''}
       ${data.dateSkipped ? `<div style="font-size:0.78em; color:#fbbf24; margin-top:2px;">已忽略疑似作品里的时间：${escapeHtml(data.dateSkipped)}</div>` : ''}
       <div class="hsim-scene" style="font-size:0.85em; margin-top:4px;">${scene.known ? `在场：${others.length ? escapeHtml(others.join('、')) : '没有别人'}` : '<span style="color:#fbbf24;">最新一楼没有状态栏，认不出谁在场，先全部列出</span>'}</div>
+      ${missing.length ? `<div class="hsim-missing" style="font-size:0.78em; color:#fbbf24; margin-top:2px;">还没有记录：${escapeHtml(missing.join('、'))}。点 ▶️ 立即更新</div>` : ''}
+      ${updateLineHtml(data, s)}
     </div>`;
 
   const cardHtml = (n) => {

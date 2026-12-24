@@ -2,8 +2,7 @@
 import { APP } from './src/constants.js';
 import { refreshInjection } from './src/inject.js';
 import { offerRemoveOldWorldbook, warnIfOldScriptRunning } from './src/legacy.js';
-import { followStoryTime } from './src/time.js';
-import { onChatChanged, onMessageDeletedOrSwiped, onMessageReceived } from './src/main.js';
+import { onChatChanged, onMessageDeletedOrSwiped, onMessageEdited, onMessageReceived } from './src/main.js';
 import { ensureFloatPanel, resetIslandPosition } from './src/panel.js';
 import { getSettings } from './src/storage.js';
 import { ctx, EV, eventOn } from './src/tavern.js';
@@ -33,7 +32,7 @@ jQuery(async () => {
     eventOn(ev.CHARACTER_MESSAGE_RENDERED || ev.MESSAGE_RECEIVED, onMessageReceived); // 等消息显示出来再动手
     eventOn(ev.MESSAGE_DELETED, onMessageDeletedOrSwiped);
     eventOn(ev.MESSAGE_SWIPED, onMessageDeletedOrSwiped);
-    eventOn(ev.MESSAGE_EDITED, () => followStoryTime());
+    eventOn(ev.MESSAGE_EDITED, onMessageEdited);
     eventOn(ev.CHAT_CHANGED, async () => {
       await onChatChanged();
       warnIfOldScriptRunning();

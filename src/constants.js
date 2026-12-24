@@ -155,7 +155,7 @@ export function getActiveTemplateForFigure(s, f) {
 
 export const DEFAULT_SETTINGS = {
   enabled: true,
-  interval: 5,
+  interval: 2,
   maxWindowFloors: 40,
   maxTimelineLen: 5,
   followFloorTime: true, // 故事时间自动跟随楼层里的时间标记
